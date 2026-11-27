@@ -1,0 +1,78 @@
+# Pong — landscape, one or two thumbs
+
+A Pong for Android that is played the way a phone wants to be held: sideways, with a
+finger on the glass. One player against the computer, or two players sharing one
+phone — one half of the screen each.
+
+## How it plays
+
+- **1 PLAYER** — you are the amber paddle on the left; the computer takes the mint one, at
+  one of four levels chosen on the menu: **EASY**, **NORMAL**, **HARD**, **IMPOSSIBLE**.
+  The ladder is not a speed dial — the computer always had twice the pace it needed.
+  What changes is how much it knows and how late it commits: reaction time (250 → 0 ms),
+  misjudgement of the intercept (±110 → 0 px), whether it reads spin, and how hard it
+  tries. EASY and NORMAL have the same hands — both are slow, both misjudge the ball
+  badly, both drift back to the middle between shots — and differ only in that NORMAL
+  works out the spin once the ball is past the net, so a curveball stops being a free
+  point. HARD is a different opponent: quicker, more accurate, and it reads spin the
+  whole way. IMPOSSIBLE never errs and returns the ball into the half of the court your
+  paddle is not standing in. There is no rubber-banding: a level is a consistent
+  opponent.
+- **2 PLAYERS** — left half of the screen is player 1, right half is player 2.
+- **Control** — touch anywhere in your half and your paddle jumps to your finger, then
+  follows it. It is not steered towards your finger with any easing: the finger *is*
+  the paddle, because lag is what makes a touch Pong feel broken.
+- **A pointer keeps its half.** If your drag wanders over the centre line your paddle
+  stays yours; the other player's thumb can never steal it.
+- **Rally** — where the ball lands along your paddle sets the angle (edge = steep,
+  centre = flat) and every hit adds speed, so a long rally becomes a race.
+- **Curveball (optional)** — a toggle on the menu before you start. On, the ball takes
+  spin from how the paddle was travelling: swipe down as you hit and the ball bends
+  down, swipe up and it bends up. Spin shows as two pips orbiting inside the ball, and
+  it survives wall bounces, decaying slowly. The computer predicts curved paths with the
+  same physics the ball uses, so it does not become a free win. The choice is remembered.
+- **Sound** — three short synthesised tones: a bright *pock* when the ball meets a
+  paddle (pitch and level rise with ball speed), a duller *tok* off the wall, and a low
+  thud when a point is lost.
+- **First to 7** wins. The winner is announced with the score and a PLAY AGAIN button;
+  the whole screen restarts the match.
+- Leaving the app pauses the game; coming back shows PAUSED and a tap resumes the exact
+  rally that was interrupted.
+
+## Why it is built this way
+
+- **One custom View, no layout XML.** A court is a rectangle, two bars and a circle.
+  Canvas keeps the frame budget in one place and lets the court scale from the view's
+  own height.
+- **Swept paddle collision.** The ball is tested against the plane of the paddle between
+  the previous and current position, so a ball at 1000 px/s cannot tunnel through a
+  paddle on a dropped frame.
+- **Frame-rate independent physics.** `dt` comes from Choreographer and is capped at
+  50 ms so a stall cannot teleport the ball; speeds are in pixels per second.
+- **The computer predicts, it does not cheat.** It aims at where the ball will cross its
+  face, but its maximum speed is 72% of the ball's. It follows a slow rally perfectly and
+  can only catch a fast one from close by — which is what makes it beatable.
+- **Safe areas are respected.** Paddles sit inside the display cutout insets, so a
+  notched phone in landscape does not clip them.
+- **Landscape and immersive** by manifest and by request, screen kept awake, system bars
+  hidden.
+
+## Build
+
+```bash
+export JAVA_HOME=/usr/lib/jvm/openjdk-bin-21
+export ANDROID_HOME=/home/carl/android-sdk
+/home/carl/gradle-8.9/bin/gradle assembleRelease --no-daemon
+# app/build/outputs/apk/release/app-release.apk
+```
+
+Debug builds also contain a frame-capture hook (`capture.req` in the app's external
+files directory writes a PNG) because the test device never presents its framebuffer;
+release builds compile it out.
+
+## Structure
+
+| Path | Role |
+|---|---|
+| `MainActivity.java` | window setup: landscape, immersive, keep-awake, pause/resume |
+| `GameView.java` | simulation, touch handling and all drawing |

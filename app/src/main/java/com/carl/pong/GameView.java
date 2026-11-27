@@ -1,0 +1,1165 @@
+package com.carl.pong;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.RadialGradient;
+import android.graphics.RectF;
+import android.graphics.Shader;
+import android.graphics.Typeface;
+import android.os.Build;
+import android.view.Choreographer;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowInsets;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.util.Locale;
+
+/**
+ * Pong, drawn and simulated in one custom View.
+ *
+ * Design notes:
+ *  - Paddles are positioned directly from the finger, not steered towards it. The
+ *    finger is the paddle; any lag would make the game feel broken on a phone.
+ *  - Each finger owns one half of the screen. A pointer keeps its half even if it
+ *    wanders across the centre line, so a sloppy drag never hands your paddle to
+ *    the other player.
+ *  - The ball is tested against the paddle plane between frames, so a fast ball
+ *    cannot tunnel through a paddle.
+ *  - Sizes derive from the view height and the display cutout, so the court reads
+ *    the same on a small phone, a tablet, or a phone held the other way round.
+ */
+public class GameView extends View implements Choreographer.FrameCallback {
+
+    private static final int MENU = 0;
+    private static final int SERVE = 1;
+    private static final int PLAY = 2;
+    private static final int OVER = 3;
+    private static final int PAUSED = 4;
+
+    private static final int WIN_SCORE = 7;
+
+    /**
+     * Spin ceiling in radians per second. A two-second crossing at 1.0 rad/s bends the
+     * ball by ~115°, so a hard swipe hooks visibly; the reference speed below decides
+     * how hard a swipe has to be to reach it.
+     */
+    private static final float SPIN_MAX = 1.8f;
+    private static final float SPIN_REF = 0.6f;    // x view height, paddle px/s for full spin
+    private static final float SPIN_DECAY = 0.10f; // per second; spin outlives a crossing
+    private static final float CURVE_GUARD = 2.0f; // stop curling past ~63° from the horizontal
+
+    /* Computer difficulty. Named levels rather than a percentage: a single "skill" knob
+       would just be a speed dial, and speed is the one thing that never limited this
+       opponent — it always had 2.2x the pace it needed. What changes across the ladder
+       is how much it knows and how late it acts. */
+    private static final int EASY = 0;
+    private static final int NORMAL = 1;
+    private static final int HARD = 2;
+    private static final int IMPOSSIBLE = 3;
+
+    // NORMAL is the beginner level: same hands as EASY, but it learns the spin once the
+    // ball is past the net. HARD is what used to be NORMAL — it beat most players, which
+    // is the wrong place to put the middle of a four-step ladder.
+    private static final long[] REACTION_MS = {250, 250, 140, 0};
+    private static final float[] AIM_SIGMA = {0.100f, 0.100f, 0.050f, 0f};    // x view height
+    private static final float[] SPEED_FACTOR = {0.45f, 0.45f, 0.60f, 1.05f}; // x ball speed
+    private static final String[] LEVEL_NAMES = {"EASY", "NORMAL", "HARD", "IMPOSSIBLE"};
+
+    private static final int INK = 0xFF0B0F14;
+    private static final int AMBER = 0xFFFFC15E;
+    private static final int MINT = 0xFF5FE0B0;
+    private static final int PAPER = 0xFFF4F7FA;
+    private static final int MUTED = 0xFF9FB0C2;
+
+    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF rect = new RectF();
+
+    private final float density;
+    private final Choreographer choreographer = Choreographer.getInstance();
+
+    private int state = MENU;
+    private int pausedFrom = -1;
+    private boolean twoPlayer;
+
+    private float w, h;
+    private float paddleW, paddleH, ballR;
+    private float leftPaddleX, rightPaddleX;
+    private float wallTop, wallBottom;
+    private float leftY, rightY;
+
+    private int insetLeft, insetTop, insetRight, insetBottom;
+
+    private float ballX, ballY, ballVX, ballVY, prevX, prevY;
+    private float ballSpeed, baseSpeed, maxSpeed;
+    private float serveTimer;
+    private int serveDir = 1;
+
+    private boolean curveEnabled;
+    private float spin;              // rad/s, applied to the ball's direction
+    private float spinPhase;         // for the little rotation marker on the ball
+    private float leftPrevY, rightPrevY, leftVy, rightVy;
+    private long lastSpinLog;
+
+    /**
+     * The last few frames of paddle speed. A player stops their finger the moment the
+     * ball arrives far more often than they swipe *through* it, and an instantaneous
+     * reading then reports zero and kills the spin. Contact uses the strongest recent
+     * swing instead, which is what a hand actually does.
+     */
+    private static final int SWING_MEMORY = 8;
+    private final float[] leftSwing = new float[SWING_MEMORY];
+    private final float[] rightSwing = new float[SWING_MEMORY];
+    private int swingHead;
+
+    private final SharedPreferences prefs;
+    private final java.util.Random rng = new java.util.Random();
+
+    private int difficulty = NORMAL;
+    private boolean autoPlay;      // debug harness: a stand-in opponent, see startMatch
+    private long lastAiThink;
+    private float aiTargetY;
+
+    private int scoreLeft, scoreRight;
+
+    private int leftPointer = -1;
+    private int rightPointer = -1;
+
+    private boolean running;
+    private long lastFrameNanos;
+    private long lastCaptureCheck;
+
+    private final float[] trailX = new float[45];
+    private final float[] trailY = new float[45];
+    private int trailCount;
+    private int trailHead;
+
+    private final RectF cpuButton = new RectF();
+    private final RectF twoButton = new RectF();
+    private final RectF curveButton = new RectF();
+    private final RectF[] diffPills = {new RectF(), new RectF(), new RectF(), new RectF()};
+
+    private final SoundBank sounds;
+
+    public GameView(Context context) {
+        super(context);
+        density = getResources().getDisplayMetrics().density;
+        setBackgroundColor(INK);
+        setFocusable(true);
+        text.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+        sounds = new SoundBank(context);
+        prefs = context.getSharedPreferences("pong", Context.MODE_PRIVATE);
+        curveEnabled = prefs.getBoolean("curve", false);
+        difficulty = Math.max(EASY, Math.min(IMPOSSIBLE, prefs.getInt("difficulty", NORMAL)));
+    }
+
+    /* ------------------------------------------------------------------ layout */
+
+    @Override
+    protected void onSizeChanged(int width, int height, int oldw, int oldh) {
+        super.onSizeChanged(width, height, oldw, oldh);
+        w = width;
+        h = height;
+        layoutMetrics();
+        if (state == MENU) resetBallToCentre();
+    }
+
+    /**
+     * Insets arrive after the first size, and in landscape the cutout sits on a side,
+     * so both call into here rather than duplicating the maths.
+     */
+    @Override
+    public WindowInsets onApplyWindowInsets(WindowInsets insets) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            android.graphics.Insets bars = insets.getInsets(
+                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            insetLeft = bars.left;
+            insetTop = bars.top;
+            insetRight = bars.right;
+            insetBottom = bars.bottom;
+        } else {
+            insetLeft = insets.getSystemWindowInsetLeft();
+            insetTop = insets.getSystemWindowInsetTop();
+            insetRight = insets.getSystemWindowInsetRight();
+            insetBottom = insets.getSystemWindowInsetBottom();
+        }
+        layoutMetrics();
+        invalidate();
+        return super.onApplyWindowInsets(insets);
+    }
+
+    private void layoutMetrics() {
+        if (w <= 0 || h <= 0) return;
+
+        paddleW = Math.max(h * 0.032f, 10f);
+        paddleH = h * 0.235f;
+        ballR = Math.max(h * 0.027f, 7f);
+
+        // Keep the paddles inside the safe area, but not glued to the edge of it.
+        float sideGap = Math.max(insetLeft, h * 0.045f);
+        float sideGapRight = Math.max(insetRight, h * 0.045f);
+        leftPaddleX = sideGap;
+        rightPaddleX = w - sideGapRight - paddleW;
+
+        wallTop = insetTop + h * 0.020f;
+        wallBottom = h - insetBottom - h * 0.020f;
+
+        // Speed scales with the court so a rally lasts the same time on any screen.
+        baseSpeed = w * 0.44f;
+        maxSpeed = w * 1.00f;
+
+        float bw = Math.min(w * 0.27f, h * 0.46f);
+        float bh = h * 0.170f;
+        float gap = w * 0.045f;
+        float cy = h * 0.560f;
+        cpuButton.set(w / 2f - bw - gap / 2f, cy - bh / 2f, w / 2f - gap / 2f, cy + bh / 2f);
+        twoButton.set(w / 2f + gap / 2f, cy - bh / 2f, w / 2f + bw + gap / 2f, cy + bh / 2f);
+
+        float total = Math.min(w * 0.66f, h * 1.16f);
+        float pillGap = total * 0.018f;
+        float pillW = (total - pillGap * 3) / 4f;
+        float pillTop = h * 0.706f;
+        float pillH = h * 0.080f;
+        float left = w / 2f - total / 2f;
+        for (int i = 0; i < diffPills.length; i++) {
+            float x = left + i * (pillW + pillGap);
+            diffPills[i].set(x, pillTop, x + pillW, pillTop + pillH);
+        }
+
+        float cw = Math.min(w * 0.30f, h * 0.60f);
+        float ch = h * 0.095f;
+        float cyy = h * 0.812f;
+        curveButton.set(w / 2f - cw / 2f, cyy, w / 2f + cw / 2f, cyy + ch);
+
+        clampPaddle(false);
+        clampPaddle(true);
+    }
+
+    private void resetBallToCentre() {
+        ballX = w / 2f;
+        ballY = h / 2f;
+        prevX = ballX;
+        prevY = ballY;
+        ballVX = 0;
+        ballVY = 0;
+        trailCount = 0;
+        ballSpeed = baseSpeed;
+        leftY = h / 2f;
+        rightY = h / 2f;
+        leftPrevY = leftY;
+        rightPrevY = rightY;
+        leftVy = 0f;
+        rightVy = 0f;
+    }
+
+    /* ------------------------------------------------------------- match flow */
+
+    private void startMatch(boolean versusComputer) {
+        twoPlayer = !versusComputer;
+        scoreLeft = 0;
+        scoreRight = 0;
+        resetBallToCentre();
+        serve((Math.random() < 0.5) ? -1 : 1);
+        autoPlay = BuildConfig.DEBUG && !twoPlayer && new File(
+                getContext().getExternalFilesDir(null), "autoplay.req").exists();
+        log("PONG_MATCH mode=" + (twoPlayer ? "two" : "cpu")
+                + (twoPlayer ? "" : " difficulty=" + LEVEL_NAMES[difficulty]));
+    }
+
+    private void serve(int dir) {
+        serveDir = dir;
+        aiTargetY = h / 2f;
+        lastAiThink = 0;
+        ballX = w / 2f;
+        ballY = h / 2f;
+        prevX = ballX;
+        prevY = ballY;
+        ballVX = 0;
+        ballVY = 0;
+        ballSpeed = baseSpeed;
+        trailCount = 0;
+        spin = 0f;
+        spinPhase = 0f;
+        serveTimer = 0.9f;
+        state = SERVE;
+    }
+
+    private void launchBall() {
+        double spread = (Math.random() - 0.5) * 0.62;      // ±18° opening serve
+        ballVX = (float) (Math.cos(spread) * ballSpeed * serveDir);
+        ballVY = (float) (Math.sin(spread) * ballSpeed);
+        state = PLAY;
+        log("PONG_SERVE dir=" + serveDir);
+    }
+
+    private void afterPoint(int ballDirection) {
+        if (scoreLeft >= WIN_SCORE || scoreRight >= WIN_SCORE) {
+            state = OVER;
+            log("PONG_OVER left=" + scoreLeft + " right=" + scoreRight);
+            return;
+        }
+        serve(ballDirection);
+        log("PONG_SCORE left=" + scoreLeft + " right=" + scoreRight);
+    }
+
+    /* ------------------------------------------------------------------ update */
+
+    private void update(float dt) {
+        if (state == SERVE) {
+            serveTimer -= dt;
+            if (serveTimer <= 0) launchBall();
+            return;
+        }
+        if (state != PLAY) return;
+
+        trackPaddleVelocities(dt);
+        if (autoPlay) driveStandInPlayer();
+        stepBall(dt);
+        if (!twoPlayer) stepComputer(dt);
+    }
+
+    /**
+     * Test harness, debug builds only: plays the left side so the computer can be put
+     * under pressure without a human. It meets the ball off-centre on purpose, which is
+     * what a competent player does to open up an angle.
+     */
+    private void driveStandInPlayer() {
+        if (ballVX >= 0) {
+            leftY = clampY(leftY + (h / 2f - leftY) * 0.06f);
+            return;
+        }
+        float face = leftPaddleX + paddleW + ballR;
+        float time = (face - ballX) / ballVX;
+        if (time <= 0) return;
+        float intercept = foldIntoCourt(ballY + ballVY * time);
+        float swing = (float) Math.sin(System.currentTimeMillis() / 900.0) * 0.7f;
+        leftY = clampY(intercept - swing * paddleH / 2f);
+    }
+
+    /** Paddle speed per frame, smoothed: one finger jump must not read as a wild swing. */
+    private void trackPaddleVelocities(float dt) {
+        if (dt <= 0f) return;
+        float lv = (leftY - leftPrevY) / dt;
+        float rv = (rightY - rightPrevY) / dt;
+        leftVy = leftVy * 0.55f + lv * 0.45f;
+        rightVy = rightVy * 0.55f + rv * 0.45f;
+        leftPrevY = leftY;
+        rightPrevY = rightY;
+
+        leftSwing[swingHead] = leftVy;
+        rightSwing[swingHead] = rightVy;
+        swingHead = (swingHead + 1) % SWING_MEMORY;
+    }
+
+    /** The strongest paddle speed of the last ~130 ms, keeping its sign. */
+    private float recentSwing(boolean left) {
+        float[] history = left ? leftSwing : rightSwing;
+        float best = 0f;
+        for (float v : history) {
+            if (Math.abs(v) > Math.abs(best)) best = v;
+        }
+        return best;
+    }
+
+    private void stepBall(float dt) {
+        if (curveEnabled && spin != 0f) {
+            // Magnus, cheaply: rotate the velocity vector instead of adding a force.
+            // Rotation preserves speed, so the ball never gains energy from spinning.
+            float angle = spin * dt;
+            float c = (float) Math.cos(angle);
+            float s = (float) Math.sin(angle);
+            float nvx = ballVX * c - ballVY * s;
+            float nvy = ballVX * s + ballVY * c;
+            if (Math.abs(nvy) < Math.abs(nvx) * CURVE_GUARD) {   // never curl into a stall
+                ballVX = nvx;
+                ballVY = nvy;
+                spinPhase += angle * 26f;
+            } else {
+                spin = 0f;
+            }
+            spin *= (float) Math.exp(-SPIN_DECAY * dt);
+            if (Math.abs(spin) < 0.02f) spin = 0f;   // snap: exponential decay never lands
+
+            if (BuildConfig.DEBUG) {
+                long now = System.currentTimeMillis();
+                if (now - lastSpinLog > 250) {
+                    lastSpinLog = now;
+                    double deg = Math.toDegrees(Math.atan2(ballVY, ballVX * (ballVX < 0 ? -1 : 1)));
+                    log(String.format(Locale.US, "PONG_CURVE_SAMPLE heading=%.1f spin=%.2f",
+                            ballVX < 0 ? 180 - deg : deg, spin));
+                }
+            }
+        }
+
+        prevX = ballX;
+        prevY = ballY;
+        ballX += ballVX * dt;
+        ballY += ballVY * dt;
+
+        if (ballY - ballR < wallTop) {
+            ballY = wallTop + ballR;
+            ballVY = Math.abs(ballVY);
+            sounds.wall();
+            log("PONG_SFX wall");
+        } else if (ballY + ballR > wallBottom) {
+            ballY = wallBottom - ballR;
+            ballVY = -Math.abs(ballVY);
+            sounds.wall();
+            log("PONG_SFX wall");
+        }
+
+        // Left paddle: the instant the ball's left edge crosses the paddle face.
+        float leftFace = leftPaddleX + paddleW;
+        if (ballVX < 0 && prevX - ballR >= leftFace && ballX - ballR <= leftFace) {
+            float span = (prevX - ballR) - (ballX - ballR);
+            float t = span > 0 ? (prevX - ballR - leftFace) / span : 0f;
+            float yAt = prevY + (ballY - prevY) * t;
+            if (yAt >= leftY - paddleH / 2f - ballR * 0.5f
+                    && yAt <= leftY + paddleH / 2f + ballR * 0.5f) {
+                bounce(true, yAt);
+            }
+        }
+
+        // Right paddle.
+        float rightFace = rightPaddleX;
+        if (ballVX > 0 && prevX + ballR <= rightFace && ballX + ballR >= rightFace) {
+            float span = (ballX + ballR) - (prevX + ballR);
+            float t = span > 0 ? (rightFace - (prevX + ballR)) / span : 0f;
+            float yAt = prevY + (ballY - prevY) * t;
+            if (yAt >= rightY - paddleH / 2f - ballR * 0.5f
+                    && yAt <= rightY + paddleH / 2f + ballR * 0.5f) {
+                bounce(false, yAt);
+            }
+        }
+
+        trailX[trailHead] = ballX;
+        trailY[trailHead] = ballY;
+        trailHead = (trailHead + 1) % trailX.length;
+        if (trailCount < trailX.length) trailCount++;
+
+        if (ballX + ballR < -w * 0.02f) {
+            scoreRight++;
+            sounds.point();
+            afterPoint(-1);
+        } else if (ballX - ballR > w + w * 0.02f) {
+            scoreLeft++;
+            sounds.point();
+            afterPoint(1);
+        }
+    }
+
+    /**
+     * Reflect off a paddle. Where the ball lands along the paddle sets the angle, so
+     * an edge hit leaves steeply and a centre hit leaves flat; every hit also adds a
+     * little speed, which is what turns a long rally into a race.
+     */
+    private void bounce(boolean leftSide, float yAt) {
+        float centre = leftSide ? leftY : rightY;
+        float offset = (yAt - centre) / (paddleH / 2f);
+        offset = Math.max(-1f, Math.min(1f, offset));
+
+        ballSpeed = Math.min(maxSpeed, ballSpeed * 1.055f);
+        float angle = offset * (float) (Math.PI * 0.34);   // up to ±61°
+        float dir = leftSide ? 1f : -1f;
+
+        ballVX = dir * ballSpeed * (float) Math.cos(angle);
+        ballVY = ballSpeed * (float) Math.sin(angle);
+
+        ballX = leftSide ? leftPaddleX + paddleW + ballR : rightPaddleX - ballR;
+        ballY = yAt;
+
+        if (curveEnabled) {
+            // The ball takes spin from how the paddle was travelling: swipe down and it
+            // bends down. The sign flips by side because "down" is the same direction
+            // for both players but opposite along the ball's travel.
+            float paddleVy = recentSwing(leftSide);
+            float norm = Math.max(1f, h * SPIN_REF);
+            float signed = Math.max(-1f, Math.min(1f, paddleVy / norm));
+            spin = signed * SPIN_MAX * (leftSide ? 1f : -1f);
+            log(String.format(Locale.US, "PONG_SPIN %.2f paddleVy=%.0f", spin, paddleVy));
+        } else {
+            spin = 0f;
+        }
+
+        sounds.paddle(ballSpeed, maxSpeed);
+        log(String.format(Locale.US, "PONG_HIT side=%s speed=%.0f offset=%.2f PONG_SFX paddle",
+                leftSide ? "left" : "right", ballSpeed, offset));
+    }
+
+    /**
+     * The computer aims at where the ball will cross its face, not where it is now,
+     * but it moves at a fraction of the ball's speed. That ceiling is what makes it
+     * beatable: it follows a slow rally perfectly and a fast one only from close by.
+     */
+    private void stepComputer(float dt) {
+        long now = System.currentTimeMillis();
+        if (now - lastAiThink >= REACTION_MS[difficulty]) {
+            lastAiThink = now;
+            aiTargetY = aimTarget();
+        }
+
+        float maxStep = ballSpeed * SPEED_FACTOR[difficulty] * dt;
+        float diff = aiTargetY - rightY;
+        if (Math.abs(diff) > maxStep) {
+            rightY += Math.signum(diff) * maxStep;
+        } else {
+            rightY = aiTargetY;
+        }
+        clampPaddle(true);
+    }
+
+    /**
+     * Where the computer wants its paddle to be. What separates the levels is not how
+     * fast it reacts but how much it knows and how promptly it commits: EASY predicts a
+     * straight line and reconsiders four times a second, IMPOSSIBLE knows the truth and
+     * also chooses where to send the ball back.
+     */
+    private float aimTarget() {
+        // Ball going away: a person drifts back toward the middle and waits.
+        if (ballVX <= 0) {
+            // The two beginner levels wander back toward the middle between shots
+            // instead of holding a guard position; that is what makes them beatable.
+            return difficulty <= NORMAL ? h / 2f : rightY;
+        }
+
+        float face = rightPaddleX - ballR;
+        // EASY never reads spin; NORMAL and HARD read it once the ball is past the net,
+        // which is roughly when a person would have seen the bend develop.
+        boolean readsSpin = difficulty == IMPOSSIBLE
+                || (difficulty >= NORMAL && ballX > w * 0.5f);
+
+        float intercept;
+        if (curveEnabled && spin != 0f && readsSpin) {
+            intercept = predictWithCurve(face);
+        } else {
+            float time = (face - ballX) / ballVX;
+            intercept = time > 0 ? ballY + ballVY * time : ballY;
+        }
+        intercept = foldIntoCourt(intercept);
+
+        // Misjudgement, worse the faster the ball is travelling.
+        float sigma = AIM_SIGMA[difficulty] * h
+                * Math.min(2f, ballSpeed / Math.max(1f, baseSpeed));
+        if (sigma > 0f) {
+            intercept += (float) rng.nextGaussian() * sigma;
+        }
+
+        // Impossible does not merely survive the rally: it picks the half of the court
+        // the player's paddle is not standing in, by meeting the ball off-centre.
+        if (difficulty == IMPOSSIBLE) {
+            float offset = leftY < h / 2f ? 0.8f : -0.8f;
+            intercept -= offset * paddleH / 2f;
+        }
+        return Math.max(wallTop + paddleH / 2f,
+                Math.min(wallBottom - paddleH / 2f, intercept));
+    }
+
+    /**
+     * Runs the ball's own physics forward to the computer's face. A straight-line
+     * prediction would be beaten by every spinning ball, which would make curveball
+     * mode trivial; this keeps the opponent honest without giving it extra speed.
+     */
+    private float predictWithCurve(float face) {
+        float x = ballX;
+        float y = ballY;
+        float vx = ballVX;
+        float vy = ballVY;
+        float s = spin;
+        float step = 1f / 60f;
+
+        for (int i = 0; i < 240; i++) {
+            float ang = s * step;
+            float c = (float) Math.cos(ang);
+            float sn = (float) Math.sin(ang);
+            float nvx = vx * c - vy * sn;
+            float nvy = vx * sn + vy * c;
+            if (Math.abs(nvy) < Math.abs(nvx) * CURVE_GUARD) {
+                vx = nvx;
+                vy = nvy;
+            } else {
+                s = 0f;                       // the same stall guard the real ball uses
+            }
+            s *= (float) Math.exp(-SPIN_DECAY * step);
+
+            x += vx * step;
+            y += vy * step;
+
+            if (y - ballR < wallTop) {
+                y = wallTop + ballR;
+                vy = Math.abs(vy);
+            } else if (y + ballR > wallBottom) {
+                y = wallBottom - ballR;
+                vy = -Math.abs(vy);
+            }
+            if (vx > 0 && x + ballR >= face) return y;
+        }
+        return y;
+    }
+
+    /** Predicted paths that hit a wall come back: mirror y until it sits in the court. */
+    private float foldIntoCourt(float y) {
+        float lo = wallTop + ballR;
+        float hi = wallBottom - ballR;
+        for (int i = 0; i < 8; i++) {
+            if (y < lo) y = 2 * lo - y;
+            else if (y > hi) y = 2 * hi - y;
+            else break;
+        }
+        return Math.max(lo, Math.min(hi, y));
+    }
+
+    private void clampPaddle(boolean right) {
+        float lo = wallTop + paddleH / 2f;
+        float hi = wallBottom - paddleH / 2f;
+        if (hi < lo) hi = lo;
+        if (right) rightY = Math.max(lo, Math.min(hi, rightY));
+        else leftY = Math.max(lo, Math.min(hi, leftY));
+    }
+
+    /* ------------------------------------------------------------------- input */
+
+    @Override
+    public boolean onTouchEvent(MotionEvent e) {
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+            case MotionEvent.ACTION_POINTER_DOWN: {
+                int index = e.getActionIndex();
+                float x = e.getX(index);
+                float y = e.getY(index);
+
+                if (state == MENU) {
+                    if (cpuButton.contains(x, y)) {
+                        startMatch(true);
+                    } else if (twoButton.contains(x, y)) {
+                        startMatch(false);
+                    } else if (tapDifficulty(x, y)) {
+                        // handled
+                    } else if (curveButton.contains(x, y)) {
+                        curveEnabled = !curveEnabled;
+                        prefs.edit().putBoolean("curve", curveEnabled).apply();
+                        log("PONG_CURVE " + (curveEnabled ? "on" : "off"));
+                    }
+                    invalidate();
+                    return true;
+                }
+                if (state == OVER) {
+                    state = MENU;
+                    resetBallToCentre();
+                    invalidate();
+                    return true;
+                }
+                if (state == PAUSED) {
+                    state = pausedFrom != -1 ? pausedFrom : MENU;
+                    pausedFrom = -1;
+                    invalidate();
+                    return true;
+                }
+
+                int id = e.getPointerId(index);
+                if (x < w / 2f) {
+                    leftPointer = id;
+                    leftY = clampY(y);
+                } else if (twoPlayer) {
+                    rightPointer = id;
+                    rightY = clampY(y);
+                }
+                return true;
+            }
+
+            case MotionEvent.ACTION_MOVE: {
+                for (int i = 0; i < e.getPointerCount(); i++) {
+                    int id = e.getPointerId(i);
+                    if (id == leftPointer) leftY = clampY(e.getY(i));
+                    else if (id == rightPointer) rightY = clampY(e.getY(i));
+                }
+                return true;
+            }
+
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_POINTER_UP: {
+                int id = e.getPointerId(e.getActionIndex());
+                if (id == leftPointer) leftPointer = -1;
+                if (id == rightPointer) rightPointer = -1;
+                return true;
+            }
+
+            case MotionEvent.ACTION_CANCEL: {
+                leftPointer = -1;
+                rightPointer = -1;
+                return true;
+            }
+        }
+        return super.onTouchEvent(e);
+    }
+
+    private boolean tapDifficulty(float x, float y) {
+        for (int i = 0; i < diffPills.length; i++) {
+            if (diffPills[i].contains(x, y)) {
+                difficulty = i;
+                prefs.edit().putInt("difficulty", difficulty).apply();
+                log("PONG_DIFF " + LEVEL_NAMES[i]);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private float clampY(float y) {
+        float lo = wallTop + paddleH / 2f;
+        float hi = wallBottom - paddleH / 2f;
+        if (hi < lo) hi = lo;
+        return Math.max(lo, Math.min(hi, y));
+    }
+
+    /* ------------------------------------------------------------------ loop */
+
+    @Override
+    public void doFrame(long frameTimeNanos) {
+        if (!running) return;
+        if (lastFrameNanos == 0) lastFrameNanos = frameTimeNanos;
+        float dt = (frameTimeNanos - lastFrameNanos) / 1_000_000_000f;
+        lastFrameNanos = frameTimeNanos;
+        if (dt > 0.05f) dt = 0.05f;   // a stalled frame must not teleport the ball
+
+        update(dt);
+        invalidate();
+        maybeCaptureFrame();
+        choreographer.postFrameCallback(this);
+    }
+
+    private void startLoop() {
+        if (running) return;
+        running = true;
+        lastFrameNanos = 0;
+        choreographer.postFrameCallback(this);
+    }
+
+    private void stopLoop() {
+        running = false;
+        choreographer.removeFrameCallback(this);
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        startLoop();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        stopLoop();
+        super.onDetachedFromWindow();
+    }
+
+    public void onPauseGame() {
+        if (state == PLAY || state == SERVE) {
+            pausedFrom = state;
+            state = PAUSED;
+        }
+        stopLoop();
+        invalidate();
+    }
+
+    /**
+     * Coming back does not silently restart the rally: the ball would be moving again
+     * before the players had looked up, which is how you lose a point you never saw.
+     * The loop restarts so the PAUSED screen can repaint, and a tap resumes the exact
+     * phase (serve or rally) that was interrupted.
+     */
+    public void onResumeGame() {
+        startLoop();
+    }
+
+    public void release() {
+        stopLoop();
+        sounds.release();
+    }
+
+    /**
+     * Debug builds only. The test device never presents its framebuffer, so the view
+     * rasterises a frame itself when asked: touching capture.req in the app's external
+     * files directory writes frame-<time>.png beside it. Inert in a release build.
+     */
+    private void maybeCaptureFrame() {
+        if (!BuildConfig.DEBUG) return;
+        long now = System.currentTimeMillis();
+        if (now - lastCaptureCheck < 400) return;
+        lastCaptureCheck = now;
+
+        File dir = getContext().getExternalFilesDir(null);
+        if (dir == null) return;
+        File request = new File(dir, "capture.req");
+        if (!request.exists()) return;
+        //noinspection ResultOfMethodCallIgnored
+        request.delete();
+
+        File out = new File(dir, "frame-" + now + ".png");
+        Bitmap frame = Bitmap.createBitmap(getWidth(), getHeight(), Bitmap.Config.ARGB_8888);
+        try (FileOutputStream stream = new FileOutputStream(out)) {
+            draw(new Canvas(frame));
+            frame.compress(Bitmap.CompressFormat.PNG, 100, stream);
+            log("PONG_CAPTURE " + out.getAbsolutePath());
+        } catch (IOException e) {
+            log("PONG_CAPTURE_FAIL " + e);
+        } finally {
+            frame.recycle();
+        }
+    }
+
+    private void log(String message) {
+        android.util.Log.d("PONG", message);
+    }
+
+    /* ------------------------------------------------------------------ drawing */
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+        super.onDraw(canvas);
+        drawBackdrop(canvas);
+
+        if (state == MENU) {
+            drawMenuCourt(canvas);
+            drawMenu(canvas);
+            return;
+        }
+
+        drawCourt(canvas);
+        drawPaddles(canvas);
+        if (state == PLAY || state == SERVE || state == PAUSED) drawBall(canvas);
+        if (state != OVER) drawScores(canvas);
+
+        if (state == PAUSED) drawPaused(canvas);
+        if (state == OVER) drawOver(canvas);   // the final score replaces the live HUD
+    }
+
+    private void drawBackdrop(Canvas canvas) {
+        paint.setShader(new LinearGradient(0, 0, 0, h,
+                0xFF0E141B, 0xFF070A0E, Shader.TileMode.CLAMP));
+        canvas.drawRect(0, 0, w, h, paint);
+        paint.setShader(null);
+
+        // Two soft washes, so which half belongs to whom is obvious at a glance.
+        paint.setShader(new RadialGradient(0, h / 2f, w * 0.42f,
+                new int[]{0x22FFC15E, 0x00FFC15E}, null, Shader.TileMode.CLAMP));
+        canvas.drawRect(0, 0, w * 0.5f, h, paint);
+        paint.setShader(new RadialGradient(w, h / 2f, w * 0.42f,
+                new int[]{0x1E5FE0B0, 0x005FE0B0}, null, Shader.TileMode.CLAMP));
+        canvas.drawRect(w * 0.5f, 0, w, h, paint);
+        paint.setShader(null);
+    }
+
+    private void drawNet(Canvas canvas, int alpha) {
+        paint.setColor((alpha << 24) | 0x00FFFFFF);
+        float dash = h * 0.028f;
+        for (float y = wallTop; y < wallBottom; y += dash * 2f) {
+            canvas.drawRoundRect(w / 2f - 1.5f * density, y,
+                    w / 2f + 1.5f * density, y + dash,
+                    2 * density, 2 * density, paint);
+        }
+    }
+
+    private void drawCourt(Canvas canvas) {
+        drawNet(canvas, 0x22);
+        paint.setColor(0x1AFFFFFF);
+        canvas.drawRect(0, wallTop - 2 * density, w, wallTop, paint);
+        canvas.drawRect(0, wallBottom, w, wallBottom + 2 * density, paint);
+    }
+
+    /** On the menu the net only shows where it is not competing with the copy. */
+    private void drawMenuCourt(Canvas canvas) {
+        paint.setColor(0x10FFFFFF);   // 6% white net
+        float dash = h * 0.028f;
+        for (float y = wallTop; y < h * 0.905f; y += dash * 2f) {
+            canvas.drawRoundRect(w / 2f - 1.5f * density, y,
+                    w / 2f + 1.5f * density, y + dash, 2 * density, 2 * density, paint);
+        }
+
+        drawPaddle(canvas, leftPaddleX, cpuButton.centerY(), AMBER);
+        drawPaddle(canvas, rightPaddleX, cpuButton.centerY(), MINT);
+
+        float menuBallY = h * 0.475f;
+        float pulse = 0.5f + 0.5f * (float) Math.sin(System.currentTimeMillis() / 420.0);
+        paint.setShader(new RadialGradient(w / 2f, menuBallY, ballR * 3.4f,
+                new int[]{0x55FFFFFF, 0x00FFFFFF}, null, Shader.TileMode.CLAMP));
+        canvas.drawCircle(w / 2f, menuBallY, ballR * 3.4f, paint);
+        paint.setShader(null);
+        paint.setColor(PAPER);
+        canvas.drawCircle(w / 2f, menuBallY, ballR * (1f + 0.12f * pulse), paint);
+    }
+
+    private void drawPaddles(Canvas canvas) {
+        drawPaddle(canvas, leftPaddleX, leftY, AMBER);
+        drawPaddle(canvas, rightPaddleX, rightY, MINT);
+    }
+
+    private void drawPaddle(Canvas canvas, float x, float y, int colour) {
+        float half = paddleH / 2f;
+        for (int i = 3; i >= 1; i--) {           // glow, widest and faintest first
+            paint.setColor((colour & 0x00FFFFFF) | (0x12 * i << 24));
+            float grow = i * 3f * density;
+            rect.set(x - grow, y - half - grow, x + paddleW + grow, y + half + grow);
+            canvas.drawRoundRect(rect, (paddleW / 2f) + grow, (paddleW / 2f) + grow, paint);
+        }
+        paint.setColor(colour);
+        rect.set(x, y - half, x + paddleW, y + half);
+        canvas.drawRoundRect(rect, paddleW / 2f, paddleW / 2f, paint);
+    }
+
+    private void drawBall(Canvas canvas) {
+        // A tapered stroke, not a row of dots: a dotted trail hides a bend, a streak
+        // shows it, and the bend is the whole point of the curveball.
+        // A spinning ball keeps a longer streak, because an arc only reads as an arc
+        // when there is enough of it on screen to see the bend.
+        int shown = Math.min(trailCount, Math.abs(spin) > 0.05f ? trailX.length : 22);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        for (int i = 1; i < shown; i++) {
+            int a = (trailHead - shown + i - 1 + trailX.length * 2) % trailX.length;
+            int b = (trailHead - shown + i + trailX.length * 2) % trailX.length;
+            float age = (float) i / shown;
+            paint.setColor((((int) (0x66 * age)) << 24) | 0x00F4F7FA);
+            paint.setStrokeWidth(ballR * (0.12f + 0.80f * age));
+            canvas.drawLine(trailX[a], trailY[a], trailX[b], trailY[b], paint);
+        }
+        paint.setStyle(Paint.Style.FILL);
+
+        paint.setShader(new RadialGradient(ballX, ballY, ballR * 1.7f,
+                new int[]{0x66FFFFFF, 0x00FFFFFF}, null, Shader.TileMode.CLAMP));
+        canvas.drawCircle(ballX, ballY, ballR * 1.7f, paint);
+        paint.setShader(null);
+
+        paint.setColor(PAPER);
+        canvas.drawCircle(ballX, ballY, ballR, paint);
+
+        // Two dark pips orbit the ball while it carries spin: the only cue for why the
+        // ball is bending, drawn small enough not to read as decoration.
+        if (curveEnabled && Math.abs(spin) > 0.02f) {
+            paint.setColor(0x55101419);
+            for (int i = 0; i < 2; i++) {
+                double a = spinPhase + i * Math.PI;
+                canvas.drawCircle(ballX + (float) Math.cos(a) * ballR * 0.52f,
+                        ballY + (float) Math.sin(a) * ballR * 0.52f,
+                        ballR * 0.24f, paint);
+            }
+        }
+
+        if (state == SERVE) {
+            float pulse = 0.5f + 0.5f * (float) Math.sin(serveTimer * 14f);
+            paint.setColor(0x33FFFFFF);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(2 * density);
+            canvas.drawCircle(ballX, ballY, ballR + 8 * density + 6 * density * pulse, paint);
+            paint.setStyle(Paint.Style.FILL);
+        }
+    }
+
+    private void drawScores(Canvas canvas) {
+        text.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        text.setTextAlign(Paint.Align.CENTER);
+        text.setColor(0xE6F4F7FA);
+        text.setTextSize(h * 0.155f);
+        canvas.drawText(String.valueOf(scoreLeft), w * 0.5f - w * 0.09f, h * 0.155f, text);
+        canvas.drawText(String.valueOf(scoreRight), w * 0.5f + w * 0.09f, h * 0.155f, text);
+
+        // Each label sits under its own score and wears its paddle's colour, so the
+        // score is attributable without reading: warm = you, cool = them.
+        text.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        text.setTextSize(h * 0.040f);
+        text.setColor(AMBER);
+        canvas.drawText(twoPlayer ? "PLAYER 1" : "YOU", w * 0.5f - w * 0.09f, h * 0.235f, text);
+        text.setColor(MINT);
+        canvas.drawText(twoPlayer ? "PLAYER 2" : "COMPUTER", w * 0.5f + w * 0.09f, h * 0.235f, text);
+
+        text.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+        text.setColor(0xCC9FB0C2);
+        text.setTextSize(h * 0.032f);
+        String target = "FIRST TO " + WIN_SCORE;
+        float tw = text.measureText(target);
+        // Ink, not a wash of white: this is an eraser for the net, and a hairline
+        // edge is what makes it read as a deliberate label rather than a smudge.
+        paint.setColor(0xF20B0F14);
+        canvas.drawRoundRect(w / 2f - tw / 2f - h * 0.022f, h * 0.285f - h * 0.030f,
+                w / 2f + tw / 2f + h * 0.022f, h * 0.285f + h * 0.011f,
+                h * 0.030f, h * 0.030f, paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(1.5f * density);
+        paint.setColor(0x33FFFFFF);
+        canvas.drawRoundRect(w / 2f - tw / 2f - h * 0.022f, h * 0.285f - h * 0.030f,
+                w / 2f + tw / 2f + h * 0.022f, h * 0.285f + h * 0.011f,
+                h * 0.030f, h * 0.030f, paint);
+        paint.setStyle(Paint.Style.FILL);
+        canvas.drawText(target, w / 2f, h * 0.285f, text);
+    }
+
+    private void drawMenu(Canvas canvas) {
+        text.setTextAlign(Paint.Align.CENTER);
+        text.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        text.setTextSize(h * 0.20f);
+        text.setColor(PAPER);
+        canvas.drawText("PONG", w / 2f, h * 0.32f, text);
+
+        text.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+        text.setTextSize(h * 0.050f);
+        text.setColor(0xDDF4F7FA);
+        canvas.drawText("Drag up or down on your half to move your paddle",
+                w / 2f, h * 0.395f, text);
+
+        button(canvas, cpuButton, "1 PLAYER", AMBER, AMBER);
+        button(canvas, twoButton, "2 PLAYERS", AMBER, MINT);
+
+        text.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+        text.setTextSize(h * 0.028f);
+        text.setColor(0x999FB0C2);
+        text.setTextAlign(Paint.Align.CENTER);
+        canvas.drawText("COMPUTER DIFFICULTY", w / 2f, h * 0.677f, text);
+        difficultyRow(canvas);
+
+        curveToggle(canvas);
+
+        text.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+        text.setTextSize(h * 0.038f);
+        text.setColor(0xCC9FB0C2);
+        canvas.drawText(curveEnabled
+                        ? "A moving paddle puts spin on the ball"
+                        : "No spin \u00b7 the ball flies straight",
+                w / 2f, h * 0.940f, text);
+    }
+
+    /** Four levels, one tap each: no cycling through states to reach the one you want. */
+    private void difficultyRow(Canvas canvas) {
+        for (int i = 0; i < diffPills.length; i++) {
+            RectF r = diffPills[i];
+            boolean chosen = i == difficulty;
+            float radius = r.height() / 2f;
+
+            paint.setColor(chosen ? 0x2AFFC15E : 0x0DFFFFFF);
+            canvas.drawRoundRect(r, radius, radius, paint);
+
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth((chosen ? 2.5f : 1.5f) * density);
+            paint.setColor(chosen ? AMBER : 0x4D6E7F92);
+            canvas.drawRoundRect(r, radius, radius, paint);
+            paint.setStyle(Paint.Style.FILL);
+
+            text.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+            text.setTextSize(h * 0.032f);
+            text.setColor(chosen ? AMBER : 0xAA9FB0C2);
+            text.setTextAlign(Paint.Align.CENTER);
+            canvas.drawText(LEVEL_NAMES[i], r.centerX(), r.centerY() + h * 0.011f, text);
+        }
+    }
+
+    /** Curveball on/off. One big target, state in the label and in the colour. */
+    private void curveToggle(Canvas canvas) {
+        float radius = curveButton.height() / 2f;
+        int tint = curveEnabled ? AMBER : 0xFF6E7F92;
+
+        paint.setColor(curveEnabled ? 0x2AFFC15E : 0x14FFFFFF);
+        canvas.drawRoundRect(curveButton, radius, radius, paint);
+
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(2.5f * density);
+        paint.setColor(tint);
+        canvas.drawRoundRect(curveButton, radius, radius, paint);
+        paint.setStyle(Paint.Style.FILL);
+
+        text.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        text.setTextSize(h * 0.042f);
+        text.setColor(tint);
+        text.setTextAlign(Paint.Align.CENTER);
+        canvas.drawText(curveEnabled ? "CURVEBALL \u00b7 ON" : "CURVEBALL \u00b7 OFF",
+                curveButton.centerX(), curveButton.centerY() + h * 0.015f, text);
+    }
+
+    /**
+     * Two-player mode is drawn with both paddle colours, because it is the mode where
+     * both sides are live — a single colour there would read as "player two".
+     */
+    private void button(Canvas canvas, RectF r, String label, int colourA, int colourB) {
+        float radius = h * 0.04f;
+
+        paint.setColor(0x1FFFFFFF);
+        canvas.drawRoundRect(r, radius, radius, paint);
+
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(3f * density);
+        paint.setShader(new LinearGradient(r.left, r.top, r.right, r.bottom,
+                colourA, colourB, Shader.TileMode.CLAMP));
+        canvas.drawRoundRect(r, radius, radius, paint);
+        paint.setShader(null);
+        paint.setStyle(Paint.Style.FILL);
+
+        text.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        text.setTextSize(h * 0.062f);
+        text.setColor(PAPER);
+        text.setTextAlign(Paint.Align.CENTER);
+        canvas.drawText(label, r.centerX(), r.centerY() + h * 0.021f, text);
+    }
+
+    private void drawPaused(Canvas canvas) {
+        paint.setColor(0xB0070A0E);
+        canvas.drawRect(0, 0, w, h, paint);
+        text.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        text.setTextAlign(Paint.Align.CENTER);
+        text.setTextSize(h * 0.10f);
+        text.setColor(PAPER);
+        canvas.drawText("PAUSED", w / 2f, h * 0.5f, text);
+        text.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+        text.setTextSize(h * 0.04f);
+        text.setColor(MUTED);
+        canvas.drawText("Tap to continue", w / 2f, h * 0.61f, text);
+    }
+
+    private int colourOf(boolean leftWon) {
+        return leftWon ? AMBER : MINT;
+    }
+
+    private void drawOver(Canvas canvas) {
+        paint.setColor(0xC0070A0E);
+        canvas.drawRect(0, 0, w, h, paint);
+
+        boolean leftWon = scoreLeft > scoreRight;
+        text.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        text.setTextAlign(Paint.Align.CENTER);
+        text.setTextSize(h * 0.105f);
+        text.setColor(colourOf(leftWon));
+        String who = twoPlayer
+                ? (leftWon ? "PLAYER 1 WINS" : "PLAYER 2 WINS")
+                : (leftWon ? "YOU WIN" : "COMPUTER WINS");
+        canvas.drawText(who, w / 2f, h * 0.46f, text);
+
+        text.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+        text.setTextSize(h * 0.078f);
+        text.setColor(0xE6F4F7FA);
+        canvas.drawText(scoreLeft + "  \u2013  " + scoreRight, w / 2f, h * 0.575f, text);
+
+        // The whole screen restarts the game, so the prompt is a button in spirit;
+        // drawing it as one makes the affordance honest.
+        String prompt = "PLAY AGAIN";
+        text.setTextSize(h * 0.040f);
+        float pw = text.measureText(prompt) + h * 0.13f;
+        float ph = h * 0.115f;
+        float px = w / 2f - pw / 2f;
+        float py = h * 0.69f;
+        float pulse = 0.5f + 0.5f * (float) Math.sin(System.currentTimeMillis() / 380.0);
+
+        paint.setColor((colourOf(leftWon) & 0x00FFFFFF) | (((int) (0x20 + 0x1C * pulse)) << 24));
+        canvas.drawRoundRect(px, py, px + pw, py + ph, ph / 2f, ph / 2f, paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(3f * density);
+        paint.setColor(colourOf(leftWon));
+        canvas.drawRoundRect(px, py, px + pw, py + ph, ph / 2f, ph / 2f, paint);
+        paint.setStyle(Paint.Style.FILL);
+
+        text.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        text.setColor(PAPER);
+        canvas.drawText(prompt, w / 2f, py + ph * 0.63f, text);
+    }
+}
