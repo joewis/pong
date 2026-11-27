@@ -68,7 +68,9 @@ public class GameView extends View implements Choreographer.FrameCallback {
     // ball is past the net. HARD is what used to be NORMAL — it beat most players, which
     // is the wrong place to put the middle of a four-step ladder.
     private static final long[] REACTION_MS = {250, 250, 140, 0};
-    private static final float[] AIM_SIGMA = {0.100f, 0.100f, 0.050f, 0f};    // x view height
+    // NORMAL aims more precisely than EASY while keeping EASY's reaction time and speed;
+    // its only other edge is reading spin once the ball is past the net.
+    private static final float[] AIM_SIGMA = {0.100f, 0.050f, 0.050f, 0f};    // x view height
     private static final float[] SPEED_FACTOR = {0.45f, 0.45f, 0.60f, 1.05f}; // x ball speed
     private static final String[] LEVEL_NAMES = {"EASY", "NORMAL", "HARD", "IMPOSSIBLE"};
 
