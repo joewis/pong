@@ -204,9 +204,13 @@ public class GameView extends View implements Choreographer.FrameCallback {
         paddleH = h * 0.235f;
         ballR = Math.max(h * 0.027f, 7f);
 
-        // Keep the paddles inside the safe area, but not glued to the edge of it.
-        float sideGap = Math.max(insetLeft, h * 0.045f);
-        float sideGapRight = Math.max(insetRight, h * 0.045f);
+        // A thumb resting on the glass hides roughly a centimetre of screen, which is
+        // exactly where the paddle sits. Inset both paddles by that much so the finger
+        // stays outside the court and the bar stays visible. Reach costs nothing: the
+        // whole half of the screen steers a paddle, not the bar itself.
+        float thumbRoom = density * 160f / 2.54f;
+        float sideGap = Math.max(insetLeft, h * 0.045f) + thumbRoom;
+        float sideGapRight = Math.max(insetRight, h * 0.045f) + thumbRoom;
         leftPaddleX = sideGap;
         rightPaddleX = w - sideGapRight - paddleW;
 
