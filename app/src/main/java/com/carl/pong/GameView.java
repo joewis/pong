@@ -333,16 +333,16 @@ public class GameView extends View implements Choreographer.FrameCallback {
      * what a competent player does to open up an angle.
      */
     private void driveStandInPlayer() {
-        if (ballVX >= 0) {
-            leftY = clampY(leftY + (h / 2f - leftY) * 0.06f);
+        if (ballVX <= 0) {
+            rightY = clampY(rightY + (h / 2f - rightY) * 0.06f);
             return;
         }
-        float face = leftPaddleX + paddleW + ballR;
+        float face = rightPaddleX - ballR;
         float time = (face - ballX) / ballVX;
         if (time <= 0) return;
         float intercept = foldIntoCourt(ballY + ballVY * time);
         float swing = (float) Math.sin(System.currentTimeMillis() / 900.0) * 0.7f;
-        leftY = clampY(intercept - swing * paddleH / 2f);
+        rightY = clampY(intercept - swing * paddleH / 2f);
     }
 
     /** Paddle speed per frame, smoothed: one finger jump must not read as a wild swing. */
@@ -508,13 +508,13 @@ public class GameView extends View implements Choreographer.FrameCallback {
         }
 
         float maxStep = ballSpeed * SPEED_FACTOR[difficulty] * dt;
-        float diff = aiTargetY - rightY;
+        float diff = aiTargetY - leftY;
         if (Math.abs(diff) > maxStep) {
-            rightY += Math.signum(diff) * maxStep;
+            leftY += Math.signum(diff) * maxStep;
         } else {
-            rightY = aiTargetY;
+            leftY = aiTargetY;
         }
-        clampPaddle(true);
+        clampPaddle(false);
     }
 
     /**
@@ -524,14 +524,15 @@ public class GameView extends View implements Choreographer.FrameCallback {
      * also chooses where to send the ball back.
      */
     private float aimTarget() {
-        // Ball going away: a person drifts back toward the middle and waits.
-        if (ballVX <= 0) {
+        // The computer defends the left paddle now, so the ball is only coming at it
+        // while it travels left. Between shots a person drifts back to the middle.
+        if (ballVX >= 0) {
             // The two beginner levels wander back toward the middle between shots
             // instead of holding a guard position; that is what makes them beatable.
-            return difficulty <= NORMAL ? h / 2f : rightY;
+            return difficulty <= NORMAL ? h / 2f : leftY;
         }
 
-        float face = rightPaddleX - ballR;
+        float face = leftPaddleX + paddleW + ballR;
         // EASY never reads spin; NORMAL and HARD read it once the ball is past the net,
         // which is roughly when a person would have seen the bend develop.
         boolean readsSpin = difficulty == IMPOSSIBLE
@@ -539,7 +540,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
 
         float intercept;
         if (curveEnabled && spin != 0f && readsSpin) {
-            intercept = predictWithCurve(face);
+            intercept = predictWithCurve(face, false);
         } else {
             float time = (face - ballX) / ballVX;
             intercept = time > 0 ? ballY + ballVY * time : ballY;
@@ -556,7 +557,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
         // Impossible does not merely survive the rally: it picks the half of the court
         // the player's paddle is not standing in, by meeting the ball off-centre.
         if (difficulty == IMPOSSIBLE) {
-            float offset = leftY < h / 2f ? 0.8f : -0.8f;
+            float offset = rightY < h / 2f ? 0.8f : -0.8f;
             intercept -= offset * paddleH / 2f;
         }
         return Math.max(wallTop + paddleH / 2f,
@@ -568,7 +569,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
      * prediction would be beaten by every spinning ball, which would make curveball
      * mode trivial; this keeps the opponent honest without giving it extra speed.
      */
-    private float predictWithCurve(float face) {
+    private float predictWithCurve(float face, boolean movingRight) {
         float x = ballX;
         float y = ballY;
         float vx = ballVX;
@@ -600,7 +601,9 @@ public class GameView extends View implements Choreographer.FrameCallback {
                 y = wallBottom - ballR;
                 vy = -Math.abs(vy);
             }
-            if (vx > 0 && x + ballR >= face) return y;
+            boolean reached = movingRight ? (vx > 0 && x + ballR >= face)
+                                          : (vx < 0 && x - ballR <= face);
+            if (reached) return y;
         }
         return y;
     }
@@ -665,10 +668,17 @@ public class GameView extends View implements Choreographer.FrameCallback {
                 }
 
                 int id = e.getPointerId(index);
-                if (x < w / 2f) {
-                    leftPointer = id;
-                    leftY = clampY(y);
-                } else if (twoPlayer) {
+                if (twoPlayer) {
+                    if (x < w / 2f) {
+                        leftPointer = id;
+                        leftY = clampY(y);
+                    } else {
+                        rightPointer = id;
+                        rightY = clampY(y);
+                    }
+                } else {
+                    // The human holds the right-hand paddle, so any touch moves it: with
+                    // only one player there is nothing else on screen to touch.
                     rightPointer = id;
                     rightY = clampY(y);
                 }
@@ -974,10 +984,13 @@ public class GameView extends View implements Choreographer.FrameCallback {
         // score is attributable without reading: warm = you, cool = them.
         text.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         text.setTextSize(h * 0.040f);
+        // The computer holds the left paddle, so its score sits on the left.
         text.setColor(AMBER);
-        canvas.drawText(twoPlayer ? "PLAYER 1" : "YOU", w * 0.5f - w * 0.09f, h * 0.235f, text);
+        canvas.drawText(twoPlayer ? "PLAYER 1" : "COMPUTER",
+                w * 0.5f - w * 0.09f, h * 0.235f, text);
         text.setColor(MINT);
-        canvas.drawText(twoPlayer ? "PLAYER 2" : "COMPUTER", w * 0.5f + w * 0.09f, h * 0.235f, text);
+        canvas.drawText(twoPlayer ? "PLAYER 2" : "YOU",
+                w * 0.5f + w * 0.09f, h * 0.235f, text);
 
         text.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
         text.setColor(0xCC9FB0C2);
@@ -1134,7 +1147,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
         text.setColor(colourOf(leftWon));
         String who = twoPlayer
                 ? (leftWon ? "PLAYER 1 WINS" : "PLAYER 2 WINS")
-                : (leftWon ? "YOU WIN" : "COMPUTER WINS");
+                : (leftWon ? "COMPUTER WINS" : "YOU WIN");
         canvas.drawText(who, w / 2f, h * 0.46f, text);
 
         text.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));

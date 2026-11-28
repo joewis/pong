@@ -6,8 +6,9 @@ phone — one half of the screen each.
 
 ## How it plays
 
-- **1 PLAYER** — you are the amber paddle on the left; the computer takes the mint one, at
-  one of four levels chosen on the menu: **EASY**, **NORMAL**, **HARD**, **IMPOSSIBLE**.
+- **1 PLAYER** — the computer takes the amber paddle on the left and you take the mint one
+  on the right, so the phone can be held either way up without turning it round. Any
+  touch moves your paddle; the computer plays at one of four levels chosen on the menu: **EASY**, **NORMAL**, **HARD**, **IMPOSSIBLE**.
   The ladder is not a speed dial — the computer always had twice the pace it needed.
   What changes is how much it knows and how late it commits: reaction time (250 → 0 ms),
   misjudgement of the intercept (±110 → 0 px), whether it reads spin, and how hard it
