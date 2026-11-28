@@ -84,3 +84,7 @@ release builds compile it out.
 |---|---|
 | `MainActivity.java` | window setup: landscape, immersive, keep-awake, pause/resume |
 | `GameView.java` | simulation, touch handling and all drawing |
+
+## Licence
+
+MIT — see [LICENSE](LICENSE).
