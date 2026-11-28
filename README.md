@@ -7,7 +7,7 @@ of the screen each, sitting at opposite ends.
 ![Menu](docs/menu.png)
 ![Gameplay](docs/gameplay.png)
 
-**Install:** download `Pong-1.5.apk` from [Releases](../../releases) and open it on the
+**Install:** download `Pong-1.6.apk` from [Releases](../../releases) and open it on the
 phone (allow "install unknown apps" for your browser or file manager when asked).
 MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
 

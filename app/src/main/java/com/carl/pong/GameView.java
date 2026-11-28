@@ -1002,8 +1002,8 @@ public class GameView extends View implements Choreographer.FrameCallback {
         // Portrait cards run nearly to the edges, so the paddles flank the ball in the
         // gap above them instead of sitting level with the buttons where they would
         // cross the labels. Landscape keeps its old position, level with the cards.
-        float menuY = portraitScreen ? menuH * 0.450f : cpuButton.centerY();
-        float menuHalf = portraitScreen ? menuH * 0.050f : paddleH / 2f;
+        float menuY = portraitScreen ? menuH * 0.410f : cpuButton.centerY();
+        float menuHalf = portraitScreen ? menuH * 0.045f : paddleH / 2f;
         float thumb = density * 160f / 2.54f;
         float padX = menuW * 0.045f + thumb;
 
@@ -1136,8 +1136,6 @@ public class GameView extends View implements Choreographer.FrameCallback {
 
         text.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
         text.setColor(0xDDF4F7FA);
-        fittedText(canvas, "Drag up or down on your half to move your paddle",
-                menuW / 2f, menuH * 0.395f, typeU * 0.050f, menuW * 0.92f);
 
         button(canvas, cpuButton, "1 PLAYER", AMBER, AMBER);
         button(canvas, twoButton, "2 PLAYERS", AMBER, MINT);
