@@ -101,6 +101,10 @@ public class GameView extends View implements Choreographer.FrameCallback {
     /** The side that sets type size: the height in landscape, the width in portrait. */
     private float typeU = 1f;
     private boolean portraitScreen;
+    /** Screen size; the court keeps its own landscape-shaped coordinates (w x h). */
+    private float screenW = 1f, screenH = 1f;
+    /** Menu and overlays are laid out in screen coordinates; the court is not. */
+    private float menuW = 1f, menuH = 1f;
     private float leftY, rightY;
 
     private int insetLeft, insetTop, insetRight, insetBottom;
@@ -173,8 +177,17 @@ public class GameView extends View implements Choreographer.FrameCallback {
     @Override
     protected void onSizeChanged(int width, int height, int oldw, int oldh) {
         super.onSizeChanged(width, height, oldw, oldh);
-        w = width;
-        h = height;
+        screenW = width;
+        screenH = height;
+        portraitScreen = height > width;
+
+        // The court is designed portrait-agnostic but landscape-shaped: a wide field
+        // with a paddle at each end and the ball crossing between them. In portrait it
+        // is drawn turned 90 degrees, so the field the players see is the same one as
+        // before — it simply runs up the phone instead of across it.
+        w = portraitScreen ? height : width;
+        h = portraitScreen ? width : height;
+
         layoutMetrics();
         if (state == MENU) resetBallToCentre();
     }
@@ -188,19 +201,33 @@ public class GameView extends View implements Choreographer.FrameCallback {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             android.graphics.Insets bars = insets.getInsets(
                     WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            insetLeft = bars.left;
-            insetTop = bars.top;
-            insetRight = bars.right;
-            insetBottom = bars.bottom;
+            applyInsets(bars.left, bars.top, bars.right, bars.bottom);
         } else {
-            insetLeft = insets.getSystemWindowInsetLeft();
-            insetTop = insets.getSystemWindowInsetTop();
-            insetRight = insets.getSystemWindowInsetRight();
-            insetBottom = insets.getSystemWindowInsetBottom();
+            applyInsets(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+                    insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
         }
         layoutMetrics();
         invalidate();
         return super.onApplyWindowInsets(insets);
+    }
+
+    /**
+     * Insets arrive in screen coordinates, but the court works in its own turned frame
+     * in portrait: the screen's top edge is the court's left end, and so on round.
+     */
+    private void applyInsets(int left, int top, int right, int bottom) {
+        portraitScreen = screenH > screenW;
+        if (portraitScreen) {
+            insetLeft = top;
+            insetRight = bottom;
+            insetTop = right;
+            insetBottom = left;
+        } else {
+            insetLeft = left;
+            insetTop = top;
+            insetRight = right;
+            insetBottom = bottom;
+        }
     }
 
     private void layoutMetrics() {
@@ -208,7 +235,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
 
         // Everything textual scales off the short side, so the same numbers work in
         // both orientations: the height in landscape, the width in portrait.
-        portraitScreen = h > w;
+        portraitScreen = screenH > screenW;
         typeU = Math.min(w, h);
 
         paddleW = Math.max(typeU * 0.032f, 10f);
@@ -242,31 +269,36 @@ public class GameView extends View implements Choreographer.FrameCallback {
         baseSpeed = w * 0.44f;
         maxSpeed = w * 1.00f;
 
-        // Menu geometry: portrait has no spare width, so the two start buttons take
-        // nearly half the screen each there, while landscape keeps its wide pairing.
-        float bw = portraitScreen ? Math.min(w * 0.43f, typeU * 0.46f)
-                                  : Math.min(w * 0.27f, h * 0.46f);
-        float bh = Math.min(h * 0.170f, typeU * 0.24f);
-        float gap = portraitScreen ? w * 0.05f : w * 0.045f;
-        float cy = h * 0.560f;
-        cpuButton.set(w / 2f - bw - gap / 2f, cy - bh / 2f, w / 2f - gap / 2f, cy + bh / 2f);
-        twoButton.set(w / 2f + gap / 2f, cy - bh / 2f, w / 2f + bw + gap / 2f, cy + bh / 2f);
+        // Menu geometry lives in screen coordinates, unlike the court: portrait has no
+        // spare width, so the start buttons take nearly half the screen each there,
+        // while landscape keeps its wide pairing.
+        menuW = screenW;
+        menuH = screenH;
+        float bw = portraitScreen ? Math.min(menuW * 0.43f, typeU * 0.46f)
+                                  : Math.min(menuW * 0.27f, menuH * 0.46f);
+        float bh = Math.min(menuH * 0.170f, typeU * 0.24f);
+        float gap = portraitScreen ? menuW * 0.05f : menuW * 0.045f;
+        float cy = menuH * 0.560f;
+        cpuButton.set(menuW / 2f - bw - gap / 2f, cy - bh / 2f,
+                menuW / 2f - gap / 2f, cy + bh / 2f);
+        twoButton.set(menuW / 2f + gap / 2f, cy - bh / 2f,
+                menuW / 2f + bw + gap / 2f, cy + bh / 2f);
 
-        float total = Math.min(w * 0.80f, h * 1.16f);
+        float total = Math.min(menuW * 0.80f, menuH * 1.16f);
         float pillGap = total * 0.018f;
         float pillW = (total - pillGap * 3) / 4f;
-        float pillTop = h * 0.706f;
-        float pillH = Math.min(h * 0.080f, typeU * 0.110f);
-        float left = w / 2f - total / 2f;
+        float pillTop = menuH * 0.706f;
+        float pillH = Math.min(menuH * 0.080f, typeU * 0.110f);
+        float left = menuW / 2f - total / 2f;
         for (int i = 0; i < diffPills.length; i++) {
             float x = left + i * (pillW + pillGap);
             diffPills[i].set(x, pillTop, x + pillW, pillTop + pillH);
         }
 
-        float cw = Math.min(w * 0.62f, typeU * 0.60f);
-        float ch = Math.min(h * 0.095f, typeU * 0.130f);
-        float cyy = h * 0.812f;
-        curveButton.set(w / 2f - cw / 2f, cyy, w / 2f + cw / 2f, cyy + ch);
+        float cw = Math.min(menuW * 0.62f, typeU * 0.60f);
+        float ch = Math.min(menuH * 0.095f, typeU * 0.130f);
+        float cyy = menuH * 0.812f;
+        curveButton.set(menuW / 2f - cw / 2f, cyy, menuW / 2f + cw / 2f, cyy + ch);
 
         clampPaddle(false);
         clampPaddle(true);
@@ -658,6 +690,18 @@ public class GameView extends View implements Choreographer.FrameCallback {
 
     /* ------------------------------------------------------------------- input */
 
+    /**
+     * Screen touches become court coordinates. In portrait the court is drawn turned a
+     * quarter turn, so a finger's x is the court's depth and its y is along the court.
+     */
+    private float courtX(float x, float y) {
+        return portraitScreen ? y : x;
+    }
+
+    private float courtY(float x, float y) {
+        return portraitScreen ? h - x : y;
+    }
+
     @Override
     public boolean onTouchEvent(MotionEvent e) {
         switch (e.getActionMasked()) {
@@ -697,18 +741,18 @@ public class GameView extends View implements Choreographer.FrameCallback {
 
                 int id = e.getPointerId(index);
                 if (twoPlayer) {
-                    if (x < w / 2f) {
+                    if (courtX(x, y) < w / 2f) {
                         leftPointer = id;
-                        leftY = clampY(y);
+                        leftY = clampY(courtY(x, y));
                     } else {
                         rightPointer = id;
-                        rightY = clampY(y);
+                        rightY = clampY(courtY(x, y));
                     }
                 } else {
                     // The human holds the right-hand paddle, so any touch moves it: with
                     // only one player there is nothing else on screen to touch.
                     rightPointer = id;
-                    rightY = clampY(y);
+                    rightY = clampY(courtY(x, y));
                 }
                 return true;
             }
@@ -716,8 +760,9 @@ public class GameView extends View implements Choreographer.FrameCallback {
             case MotionEvent.ACTION_MOVE: {
                 for (int i = 0; i < e.getPointerCount(); i++) {
                     int id = e.getPointerId(i);
-                    if (id == leftPointer) leftY = clampY(e.getY(i));
-                    else if (id == rightPointer) rightY = clampY(e.getY(i));
+                    float cy = courtY(e.getX(i), e.getY(i));
+                    if (id == leftPointer) leftY = clampY(cy);
+                    else if (id == rightPointer) rightY = clampY(cy);
                 }
                 return true;
             }
@@ -862,39 +907,61 @@ public class GameView extends View implements Choreographer.FrameCallback {
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        drawBackdrop(canvas);
 
         if (state == MENU) {
+            drawBackdrop(canvas, menuW, menuH);
             drawMenuCourt(canvas);
             drawMenu(canvas);
             return;
         }
 
+        beginCourt(canvas);
+        drawBackdrop(canvas, w, h);
         drawCourt(canvas);
         drawPaddles(canvas);
         if (state == PLAY || state == SERVE || state == PAUSED) drawBall(canvas);
+        endCourt(canvas);
 
         if (state == PAUSED) drawPaused(canvas);
         if (state == OVER) drawOver(canvas);
 
-        // Drawn last: lives live at the very edge and must stay readable through
-        // the pause wash and the end-of-match overlay.
+        // Drawn last, in the court's own frame: lives sit at the very edge and must stay
+        // readable through the pause wash and the end-of-match overlay.
+        beginCourt(canvas);
         drawLives(canvas);
+        endCourt(canvas);
     }
 
-    private void drawBackdrop(Canvas canvas) {
-        paint.setShader(new LinearGradient(0, 0, 0, h,
+    /**
+     * The court is drawn in its own coordinates — a wide field, one paddle at each end.
+     * In portrait those coordinates are turned a quarter turn onto the screen, so the
+     * field keeps exactly the shape it had in landscape and simply runs up the phone.
+     */
+    private void beginCourt(Canvas canvas) {
+        canvas.save();
+        if (portraitScreen) {
+            canvas.translate(h, 0f);
+            canvas.rotate(90f);
+        }
+    }
+
+    private void endCourt(Canvas canvas) {
+        canvas.restore();
+    }
+
+    private void drawBackdrop(Canvas canvas, float bw, float bh) {
+        paint.setShader(new LinearGradient(0, 0, 0, bh,
                 0xFF0E141B, 0xFF070A0E, Shader.TileMode.CLAMP));
-        canvas.drawRect(0, 0, w, h, paint);
+        canvas.drawRect(0, 0, bw, bh, paint);
         paint.setShader(null);
 
         // Two soft washes, so which half belongs to whom is obvious at a glance.
-        paint.setShader(new RadialGradient(0, h / 2f, w * 0.42f,
+        paint.setShader(new RadialGradient(0, bh / 2f, bw * 0.42f,
                 new int[]{0x22FFC15E, 0x00FFC15E}, null, Shader.TileMode.CLAMP));
-        canvas.drawRect(0, 0, w * 0.5f, h, paint);
-        paint.setShader(new RadialGradient(w, h / 2f, w * 0.42f,
+        canvas.drawRect(0, 0, bw * 0.5f, bh, paint);
+        paint.setShader(new RadialGradient(bw, bh / 2f, bw * 0.42f,
                 new int[]{0x1E5FE0B0, 0x005FE0B0}, null, Shader.TileMode.CLAMP));
-        canvas.drawRect(w * 0.5f, 0, w, h, paint);
+        canvas.drawRect(bw * 0.5f, 0, bw, bh, paint);
         paint.setShader(null);
     }
 
@@ -918,29 +985,31 @@ public class GameView extends View implements Choreographer.FrameCallback {
     /** On the menu the net only shows where it is not competing with the copy. */
     private void drawMenuCourt(Canvas canvas) {
         paint.setColor(0x10FFFFFF);   // 6% white net
-        float dash = h * 0.028f;
-        for (float y = wallTop; y < h * 0.905f; y += dash * 2f) {
-            canvas.drawRoundRect(w / 2f - 1.5f * density, y,
-                    w / 2f + 1.5f * density, y + dash, 2 * density, 2 * density, paint);
+        float dash = menuH * 0.028f;
+        for (float y = menuH * 0.060f; y < menuH * 0.905f; y += dash * 2f) {
+            canvas.drawRoundRect(menuW / 2f - 1.5f * density, y,
+                    menuW / 2f + 1.5f * density, y + dash, 2 * density, 2 * density, paint);
         }
 
         // Portrait cards run nearly to the edges, so the paddles flank the ball in the
         // gap above them instead of sitting level with the buttons where they would
         // cross the labels. Landscape keeps its old position, level with the cards.
-        float menuY = portraitScreen ? h * 0.450f : cpuButton.centerY();
-        float menuHalf = portraitScreen ? h * 0.050f : paddleH / 2f;
+        float menuY = portraitScreen ? menuH * 0.450f : cpuButton.centerY();
+        float menuHalf = portraitScreen ? menuH * 0.050f : paddleH / 2f;
+        float thumb = density * 160f / 2.54f;
+        float padX = menuW * 0.045f + thumb;
 
-        drawPaddle(canvas, leftPaddleX, menuY, AMBER, menuHalf);
-        drawPaddle(canvas, rightPaddleX, menuY, MINT, menuHalf);
+        drawPaddle(canvas, padX, menuY, AMBER, menuHalf);
+        drawPaddle(canvas, menuW - padX - paddleW, menuY, MINT, menuHalf);
 
         float menuBallY = menuY;
         float pulse = 0.5f + 0.5f * (float) Math.sin(System.currentTimeMillis() / 420.0);
-        paint.setShader(new RadialGradient(w / 2f, menuBallY, ballR * 3.4f,
+        paint.setShader(new RadialGradient(menuW / 2f, menuBallY, ballR * 3.4f,
                 new int[]{0x55FFFFFF, 0x00FFFFFF}, null, Shader.TileMode.CLAMP));
-        canvas.drawCircle(w / 2f, menuBallY, ballR * 3.4f, paint);
+        canvas.drawCircle(menuW / 2f, menuBallY, ballR * 3.4f, paint);
         paint.setShader(null);
         paint.setColor(PAPER);
-        canvas.drawCircle(w / 2f, menuBallY, ballR * (1f + 0.12f * pulse), paint);
+        canvas.drawCircle(menuW / 2f, menuBallY, ballR * (1f + 0.12f * pulse), paint);
     }
 
     private void drawPaddles(Canvas canvas) {
@@ -1055,12 +1124,12 @@ public class GameView extends View implements Choreographer.FrameCallback {
         text.setTextAlign(Paint.Align.CENTER);
         text.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         text.setColor(PAPER);
-        fittedText(canvas, "PONG", w / 2f, h * 0.32f, typeU * 0.20f, w * 0.92f);
+        fittedText(canvas, "PONG", menuW / 2f, menuH * 0.32f, typeU * 0.20f, menuW * 0.92f);
 
         text.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
         text.setColor(0xDDF4F7FA);
         fittedText(canvas, "Drag up or down on your half to move your paddle",
-                w / 2f, h * 0.395f, typeU * 0.050f, w * 0.92f);
+                menuW / 2f, menuH * 0.395f, typeU * 0.050f, menuW * 0.92f);
 
         button(canvas, cpuButton, "1 PLAYER", AMBER, AMBER);
         button(canvas, twoButton, "2 PLAYERS", AMBER, MINT);
@@ -1068,8 +1137,8 @@ public class GameView extends View implements Choreographer.FrameCallback {
         text.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
         text.setColor(0x999FB0C2);
         text.setTextAlign(Paint.Align.CENTER);
-        fittedText(canvas, "COMPUTER DIFFICULTY", w / 2f, h * 0.677f,
-                typeU * 0.028f, w * 0.9f);
+        fittedText(canvas, "COMPUTER DIFFICULTY", menuW / 2f, menuH * 0.677f,
+                typeU * 0.028f, menuW * 0.9f);
         difficultyRow(canvas);
 
         curveToggle(canvas);
@@ -1079,7 +1148,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
         fittedText(canvas, curveEnabled
                         ? "A moving paddle puts spin on the ball"
                         : "No spin \u00b7 the ball flies straight",
-                w / 2f, h * 0.940f, typeU * 0.038f, w * 0.9f);
+                menuW / 2f, menuH * 0.940f, typeU * 0.038f, menuW * 0.9f);
     }
 
     /** Four levels, one tap each: no cycling through states to reach the one you want. */
@@ -1170,14 +1239,15 @@ public class GameView extends View implements Choreographer.FrameCallback {
 
     private void drawPaused(Canvas canvas) {
         paint.setColor(0xB0070A0E);
-        canvas.drawRect(0, 0, w, h, paint);
+        canvas.drawRect(0, 0, menuW, menuH, paint);
         text.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         text.setTextAlign(Paint.Align.CENTER);
         text.setColor(PAPER);
-        fittedText(canvas, "PAUSED", w / 2f, h * 0.5f, typeU * 0.10f, w * 0.9f);
+        fittedText(canvas, "PAUSED", menuW / 2f, menuH * 0.5f, typeU * 0.10f, menuW * 0.9f);
         text.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
         text.setColor(MUTED);
-        fittedText(canvas, "Tap to continue", w / 2f, h * 0.61f, typeU * 0.04f, w * 0.9f);
+        fittedText(canvas, "Tap to continue", menuW / 2f, menuH * 0.61f,
+                typeU * 0.04f, menuW * 0.9f);
     }
 
     private int colourOf(boolean leftWon) {
@@ -1193,10 +1263,10 @@ public class GameView extends View implements Choreographer.FrameCallback {
         // one-player mode the human holds the phone and already reads it upright.
         boolean turn = twoPlayer && !leftWon;
         canvas.save();
-        if (turn) canvas.rotate(180f, w / 2f, h / 2f);
+        if (turn) canvas.rotate(180f, menuW / 2f, menuH / 2f);
 
         paint.setColor(0xC0070A0E);
-        canvas.drawRect(0, 0, w, h, paint);
+        canvas.drawRect(0, 0, menuW, menuH, paint);
 
         text.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         text.setTextAlign(Paint.Align.CENTER);
@@ -1204,7 +1274,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
         String who = twoPlayer
                 ? (leftWon ? "PLAYER 1 WINS" : "PLAYER 2 WINS")
                 : (leftWon ? "COMPUTER WINS" : "YOU WIN");
-        fittedText(canvas, who, w / 2f, h * 0.46f, typeU * 0.105f, w * 0.90f);
+        fittedText(canvas, who, menuW / 2f, menuH * 0.46f, typeU * 0.105f, menuW * 0.90f);
 
         // No final score line: the losing strip is empty and the winning one still
         // shows its remaining lives, right there at the edge of the screen.
@@ -1215,8 +1285,8 @@ public class GameView extends View implements Choreographer.FrameCallback {
         text.setTextSize(typeU * 0.040f);
         float pw = text.measureText(prompt) + typeU * 0.13f;
         float ph = typeU * 0.115f;
-        float px = w / 2f - pw / 2f;
-        float py = h * 0.595f;
+        float px = menuW / 2f - pw / 2f;
+        float py = menuH * 0.595f;
         float pulse = 0.5f + 0.5f * (float) Math.sin(System.currentTimeMillis() / 380.0);
 
         paint.setColor((colourOf(leftWon) & 0x00FFFFFF) | (((int) (0x20 + 0x1C * pulse)) << 24));
@@ -1229,7 +1299,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
 
         text.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         text.setColor(PAPER);
-        fittedText(canvas, prompt, w / 2f, py + ph * 0.63f, typeU * 0.040f, pw * 0.86f);
+        fittedText(canvas, prompt, menuW / 2f, py + ph * 0.63f, typeU * 0.040f, pw * 0.86f);
 
         canvas.restore();
     }

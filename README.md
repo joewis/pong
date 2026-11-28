@@ -7,7 +7,7 @@ of the screen each, sitting at opposite ends.
 ![Menu](docs/menu.png)
 ![Gameplay](docs/gameplay.png)
 
-**Install:** download `Pong-1.3.apk` from [Releases](../../releases) and open it on the
+**Install:** download `Pong-1.4.apk` from [Releases](../../releases) and open it on the
 phone (allow "install unknown apps" for your browser or file manager when asked).
 MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
 
@@ -68,6 +68,10 @@ MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
 - **Portrait and immersive** by manifest and by request, screen kept awake, system bars
   hidden. Type sizes key off the short side of the screen, so the menu reads the same
   when the phone is turned.
+- **The court is unchanged.** It is still the wide field with a paddle at each end and
+  the ball crossing the short way; in portrait it is drawn turned a quarter turn, so it
+  runs up the phone with a paddle at the top and one at the bottom. Only the menu and
+  the overlays are laid out in screen coordinates.
 - **The result faces its winner.** Two players sit at opposite ends of the phone, so
   when the right-hand player wins, the end screen is turned 180° to that player instead
   of being left upside down for them.
