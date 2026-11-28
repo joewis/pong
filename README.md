@@ -7,7 +7,7 @@ of the screen each, sitting at opposite ends.
 ![Menu](docs/menu.png)
 ![Gameplay](docs/gameplay.png)
 
-**Install:** download `Pong-1.4.apk` from [Releases](../../releases) and open it on the
+**Install:** download `Pong-1.5.apk` from [Releases](../../releases) and open it on the
 phone (allow "install unknown apps" for your browser or file manager when asked).
 MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
 
@@ -26,7 +26,9 @@ MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
   whole way. IMPOSSIBLE never errs and returns the ball into the half of the court your
   paddle is not standing in. There is no rubber-banding: a level is a consistent
   opponent.
-- **2 PLAYERS** — left half of the screen is player 1, right half is player 2.
+- **2 PLAYERS** — the two of you sit at opposite ends of the phone. The half of the
+  screen nearest you is yours: the near end takes the mint paddle, the far end the amber
+  one, and the end screen says **YOU WIN!** turned to face whoever won.
 - **Control** — touch anywhere in your half and your paddle jumps to your finger, then
   follows it. It is not steered towards your finger with any easing: the finger *is*
   the paddle, because lag is what makes a touch Pong feel broken.
@@ -73,8 +75,9 @@ MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
   runs up the phone with a paddle at the top and one at the bottom. Only the menu and
   the overlays are laid out in screen coordinates.
 - **The result faces its winner.** Two players sit at opposite ends of the phone, so
-  when the right-hand player wins, the end screen is turned 180° to that player instead
-  of being left upside down for them.
+  the end screen is turned 180° to whichever end won. It says "YOU WIN!" because it is
+  addressed to the person reading it, not to a scoreboard: the same screen is simply
+  upside down to the player on the other end.
 
 ## Build
 

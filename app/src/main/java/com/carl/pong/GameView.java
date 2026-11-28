@@ -393,16 +393,24 @@ public class GameView extends View implements Choreographer.FrameCallback {
      * what a competent player does to open up an angle.
      */
     private void driveStandInPlayer() {
-        if (ballVX <= 0) {
-            rightY = clampY(rightY + (h / 2f - rightY) * 0.06f);
+        // The human holds the right paddle, so that is the side the stand-in plays in
+        // one-player mode. In a two-player match it takes the left end instead, which
+        // lets a test run reach the end screen that turns toward the top player.
+        boolean driveRight = !twoPlayer;
+        boolean incoming = driveRight ? ballVX > 0 : ballVX < 0;
+        if (!incoming) {
+            if (driveRight) rightY = clampY(rightY + (h / 2f - rightY) * 0.06f);
+            else leftY = clampY(leftY + (h / 2f - leftY) * 0.06f);
             return;
         }
-        float face = rightPaddleX - ballR;
+        float face = driveRight ? rightPaddleX - ballR : leftPaddleX + paddleW + ballR;
         float time = (face - ballX) / ballVX;
         if (time <= 0) return;
         float intercept = foldIntoCourt(ballY + ballVY * time);
         float swing = (float) Math.sin(System.currentTimeMillis() / 900.0) * 0.7f;
-        rightY = clampY(intercept - swing * paddleH / 2f);
+        float target = clampY(intercept - swing * paddleH / 2f);
+        if (driveRight) rightY = target;
+        else leftY = target;
     }
 
     /** Paddle speed per frame, smoothed: one finger jump must not read as a wild swing. */
@@ -1257,11 +1265,12 @@ public class GameView extends View implements Choreographer.FrameCallback {
     private void drawOver(Canvas canvas) {
         boolean leftWon = scoreLeft > scoreRight;
 
-        // Two players sit at opposite ends of the phone, so the right-hand (mint)
-        // player reads everything turned 180 degrees. Turn the result to the side of
-        // whoever won instead of leaving the winner to read it upside down. In
-        // one-player mode the human holds the phone and already reads it upright.
-        boolean turn = twoPlayer && !leftWon;
+        // Two players sit at opposite ends of the phone: the amber (left) paddle is the
+        // end farthest from an upright screen, so that player reads everything turned
+        // 180 degrees and the result is turned to their side when they win. The mint
+        // player at the near end reads it upright. One-player keeps it upright always,
+        // since the human is the one holding the phone.
+        boolean turn = twoPlayer && leftWon;
         canvas.save();
         if (turn) canvas.rotate(180f, menuW / 2f, menuH / 2f);
 
@@ -1271,9 +1280,11 @@ public class GameView extends View implements Choreographer.FrameCallback {
         text.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         text.setTextAlign(Paint.Align.CENTER);
         text.setColor(colourOf(leftWon));
+        // Both players see the same words: it is turned to the winner, so it reads
+        // "you win" to them and is simply upside down to anyone on the other end.
         String who = twoPlayer
-                ? (leftWon ? "PLAYER 1 WINS" : "PLAYER 2 WINS")
-                : (leftWon ? "COMPUTER WINS" : "YOU WIN");
+                ? "YOU WIN!"
+                : (leftWon ? "COMPUTER WINS" : "YOU WIN!");
         fittedText(canvas, who, menuW / 2f, menuH * 0.46f, typeU * 0.105f, menuW * 0.90f);
 
         // No final score line: the losing strip is empty and the winning one still
