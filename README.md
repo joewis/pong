@@ -42,8 +42,11 @@ MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
 - **Sound** — three short synthesised tones: a bright *pock* when the ball meets a
   paddle (pitch and level rise with ball speed), a duller *tok* off the wall, and a low
   thud when a point is lost.
-- **First to 7** wins. The winner is announced with the score and a PLAY AGAIN button;
-  the whole screen restarts the match.
+- **Lives, not a scoreboard.** Each player has seven pips down the 1 cm strip at their
+  edge, in their paddle colour. Every point the opponent wins turns one grey — the count
+  is a shape you see at arm's length, never a number you have to read, and it sits in the
+  band the thumb rests on instead of over the court. Lose all seven and the match is over;
+  the winner is announced with a PLAY AGAIN button and the whole screen restarts.
 - Leaving the app pauses the game; coming back shows PAUSED and a tap resumes the exact
   rally that was interrupted.
 

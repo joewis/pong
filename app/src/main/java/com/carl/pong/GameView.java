@@ -79,6 +79,8 @@ public class GameView extends View implements Choreographer.FrameCallback {
     private static final int MINT = 0xFF5FE0B0;
     private static final int PAPER = 0xFFF4F7FA;
     private static final int MUTED = 0xFF9FB0C2;
+    /** A spent life: present, but unmistakably out of play against the dark court. */
+    private static final int LOST_PIP = 0xFF39424E;
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -95,6 +97,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
     private float paddleW, paddleH, ballR;
     private float leftPaddleX, rightPaddleX;
     private float wallTop, wallBottom;
+    private float livesLeftX, livesRightX, livesW, livesTop, livesBottom;
     private float leftY, rightY;
 
     private int insetLeft, insetTop, insetRight, insetBottom;
@@ -216,6 +219,16 @@ public class GameView extends View implements Choreographer.FrameCallback {
 
         wallTop = insetTop + h * 0.020f;
         wallBottom = h - insetBottom - h * 0.020f;
+
+        // Lives live in the same 1cm band the thumb rests on: seven capsules in
+        // the outermost centimetre of each edge, so the count costs no court
+        // space and never sits under the ball.
+        float stripPad = thumbRoom * 0.18f;
+        livesW = thumbRoom * 0.64f;
+        livesLeftX = insetLeft + stripPad;
+        livesRightX = w - insetRight - stripPad - livesW;
+        livesTop = wallTop;
+        livesBottom = wallBottom;
 
         // Speed scales with the court so a rally lasts the same time on any screen.
         baseSpeed = w * 0.44f;
@@ -849,10 +862,13 @@ public class GameView extends View implements Choreographer.FrameCallback {
         drawCourt(canvas);
         drawPaddles(canvas);
         if (state == PLAY || state == SERVE || state == PAUSED) drawBall(canvas);
-        if (state != OVER) drawScores(canvas);
 
         if (state == PAUSED) drawPaused(canvas);
-        if (state == OVER) drawOver(canvas);   // the final score replaces the live HUD
+        if (state == OVER) drawOver(canvas);
+
+        // Drawn last: lives live at the very edge and must stay readable through
+        // the pause wash and the end-of-match overlay.
+        drawLives(canvas);
     }
 
     private void drawBackdrop(Canvas canvas) {
@@ -976,45 +992,43 @@ public class GameView extends View implements Choreographer.FrameCallback {
         }
     }
 
-    private void drawScores(Canvas canvas) {
-        text.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
-        text.setTextAlign(Paint.Align.CENTER);
-        text.setColor(0xE6F4F7FA);
-        text.setTextSize(h * 0.155f);
-        canvas.drawText(String.valueOf(scoreLeft), w * 0.5f - w * 0.09f, h * 0.155f, text);
-        canvas.drawText(String.valueOf(scoreRight), w * 0.5f + w * 0.09f, h * 0.155f, text);
+    /**
+     * Lives, not a score: seven pips per player, in that player's paddle colour,
+     * living in the 1cm strip along their edge. A pip turns grey each time the
+     * opponent wins a point, so the count is read as a shape at arm's length
+     * instead of a number, and nothing sits over the court the ball crosses.
+     */
+    private void drawLives(Canvas canvas) {
+        // Your lives fall as the *other* player scores.
+        drawLifePips(canvas, livesLeftX, WIN_SCORE - scoreRight, AMBER);
+        drawLifePips(canvas, livesRightX, WIN_SCORE - scoreLeft, MINT);
+    }
 
-        // Each label sits under its own score and wears its paddle's colour, so the
-        // score is attributable without reading: warm = you, cool = them.
-        text.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
-        text.setTextSize(h * 0.040f);
-        // The computer holds the left paddle, so its score sits on the left.
-        text.setColor(AMBER);
-        canvas.drawText(twoPlayer ? "PLAYER 1" : "COMPUTER",
-                w * 0.5f - w * 0.09f, h * 0.235f, text);
-        text.setColor(MINT);
-        canvas.drawText(twoPlayer ? "PLAYER 2" : "YOU",
-                w * 0.5f + w * 0.09f, h * 0.235f, text);
+    private void drawLifePips(Canvas canvas, float x, int lives, int colour) {
+        float d = livesW;                       // one pip fills the strip width
+        float gap = d * 0.55f;
+        float total = WIN_SCORE * d + (WIN_SCORE - 1) * gap;
 
-        text.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
-        text.setColor(0xCC9FB0C2);
-        text.setTextSize(h * 0.032f);
-        String target = "FIRST TO " + WIN_SCORE;
-        float tw = text.measureText(target);
-        // Ink, not a wash of white: this is an eraser for the net, and a hairline
-        // edge is what makes it read as a deliberate label rather than a smudge.
-        paint.setColor(0xF20B0F14);
-        canvas.drawRoundRect(w / 2f - tw / 2f - h * 0.022f, h * 0.285f - h * 0.030f,
-                w / 2f + tw / 2f + h * 0.022f, h * 0.285f + h * 0.011f,
-                h * 0.030f, h * 0.030f, paint);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(1.5f * density);
-        paint.setColor(0x33FFFFFF);
-        canvas.drawRoundRect(w / 2f - tw / 2f - h * 0.022f, h * 0.285f - h * 0.030f,
-                w / 2f + tw / 2f + h * 0.022f, h * 0.285f + h * 0.011f,
-                h * 0.030f, h * 0.030f, paint);
-        paint.setStyle(Paint.Style.FILL);
-        canvas.drawText(target, w / 2f, h * 0.285f, text);
+        // Keep the column inside the court even on a short screen (16:9 landscape
+        // on a small phone leaves less height than the 2340x1080 test device).
+        float available = (livesBottom - livesTop) * 0.92f;
+        if (total > available) {
+            float k = available / total;
+            d *= k;
+            gap *= k;
+            total *= k;
+        }
+
+        float cx = x + livesW / 2f;
+        float top = (livesTop + livesBottom) / 2f - total / 2f;
+
+        for (int i = 0; i < WIN_SCORE; i++) {
+            float cy = top + d / 2f + i * (d + gap);
+            // Lit pips stay at the top and grey from the bottom up, so what is
+            // left is always the part furthest from a resting thumb.
+            paint.setColor(i < lives ? colour : LOST_PIP);
+            canvas.drawCircle(cx, cy, d / 2f, paint);
+        }
     }
 
     private void drawMenu(Canvas canvas) {
@@ -1154,10 +1168,8 @@ public class GameView extends View implements Choreographer.FrameCallback {
                 : (leftWon ? "COMPUTER WINS" : "YOU WIN");
         canvas.drawText(who, w / 2f, h * 0.46f, text);
 
-        text.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
-        text.setTextSize(h * 0.078f);
-        text.setColor(0xE6F4F7FA);
-        canvas.drawText(scoreLeft + "  \u2013  " + scoreRight, w / 2f, h * 0.575f, text);
+        // No final score line: the losing strip is empty and the winning one still
+        // shows its remaining lives, right there at the edge of the screen.
 
         // The whole screen restarts the game, so the prompt is a button in spirit;
         // drawing it as one makes the affordance honest.
@@ -1166,7 +1178,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
         float pw = text.measureText(prompt) + h * 0.13f;
         float ph = h * 0.115f;
         float px = w / 2f - pw / 2f;
-        float py = h * 0.69f;
+        float py = h * 0.595f;
         float pulse = 0.5f + 0.5f * (float) Math.sin(System.currentTimeMillis() / 380.0);
 
         paint.setColor((colourOf(leftWon) & 0x00FFFFFF) | (((int) (0x20 + 0x1C * pulse)) << 24));
