@@ -204,6 +204,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
         float spin;                  // rad/s, applied to the ball's direction
         float spinPhase;             // for the little rotation marker
         float speed;
+        float delay;                 // seconds before this ball starts moving
         boolean turbo;
         boolean carriesFreeze, carriesPoison;
         final float[] trailX = new float[45];
@@ -221,6 +222,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
             spinPhase = other.spinPhase;
             speed = other.speed;
             turbo = other.turbo;
+            delay = 0f;
             carriesFreeze = other.carriesFreeze;
             carriesPoison = other.carriesPoison;
             trailCount = 0;
@@ -229,6 +231,13 @@ public class GameView extends View implements Choreographer.FrameCallback {
     }
 
     private static final int MAX_BALLS = 2;
+    /* The two balls must not arrive together: a simultaneous double arrival is a coin
+       toss, not a test of hands. The twin peels off this much later. */
+    private static final float SPLIT_DELAY_S = 0.30f;
+    /* And it travels slower than the ball it came off, so the gap between the two
+       arrivals grows instead of staying fixed: the further the rally has to travel, the
+       more time the second hand gets to come back across the court. */
+    private static final float SPLIT_TWIN_PACE = 0.90f;
     private final Ball[] balls = {new Ball(), new Ball()};
     private int ballCount = 1;
 
@@ -596,6 +605,14 @@ public class GameView extends View implements Choreographer.FrameCallback {
 
     /** One ball's frame. Returns true when it ended the point. */
     private boolean stepOneBall(Ball ball, float dt) {
+        if (ball.delay > 0f) {
+            // A ball that has just been thrown off the other one waits its beat where it
+            // was born. It is on the court and it is visible; it is simply not travelling.
+            ball.delay -= dt;
+            ball.prevX = ball.x;
+            ball.prevY = ball.y;
+            return false;
+        }
         if (curveEnabled && ball.spin != 0f) {
             // Magnus, cheaply: rotate the velocity vector instead of adding a force.
             // Rotation preserves speed, so the ball never gains energy from spinning.
@@ -679,11 +696,15 @@ public class GameView extends View implements Choreographer.FrameCallback {
         if (ball.x + ballR < -w * 0.02f) {
             scoreRight++;
             sounds.point();
+            log("PONG_POINT lost=left balls=" + ballCount + " pace=" + Math.round(rallySpeed)
+                    + " turbo=" + (ball.turbo ? 1 : 0));
             afterPoint(-1);
             return true;
         } else if (ball.x - ballR > w + w * 0.02f) {
             scoreLeft++;
             sounds.point();
+            log("PONG_POINT lost=right balls=" + ballCount + " pace=" + Math.round(rallySpeed)
+                    + " turbo=" + (ball.turbo ? 1 : 0));
             afterPoint(1);
             return true;
         }
@@ -834,16 +855,26 @@ public class GameView extends View implements Choreographer.FrameCallback {
         if (ballCount >= MAX_BALLS) return;
         Ball twin = balls[ballCount++];
         twin.copyFrom(source);
-        float speed = (float) Math.hypot(source.vx, source.vy);
+        boolean wasTurbo = source.turbo;
+        // The turbo item sped up ONE ball. Splitting it does not double the gift, and the
+        // pair runs at the rally pace the hands are already playing at.
+        twin.turbo = false;
+        source.turbo = false;
+        twin.delay = SPLIT_DELAY_S;
+        source.speed = rallySpeed;
+        twin.speed = rallySpeed * SPLIT_TWIN_PACE;
+        float speed = rallySpeed;
         float heading = (float) Math.atan2(source.vy, source.vx);
         float spread = (float) Math.toRadians(12);
         source.vx = (float) (Math.cos(heading - spread) * speed);
         source.vy = (float) (Math.sin(heading - spread) * speed);
-        twin.vx = (float) (Math.cos(heading + spread) * speed);
-        twin.vy = (float) (Math.sin(heading + spread) * speed);
+        twin.vx = (float) (Math.cos(heading + spread) * speed * SPLIT_TWIN_PACE);
+        twin.vy = (float) (Math.sin(heading + spread) * speed * SPLIT_TWIN_PACE);
         twin.x = source.x;
         twin.y = Math.max(wallTop + ballR, Math.min(wallBottom - ballR, source.y));
-        log("PONG_SPLIT balls=" + ballCount);
+        log("PONG_SPLIT balls=" + ballCount + " pace=" + Math.round(rallySpeed)
+                + " turbo=" + (wasTurbo ? 1 : 0)
+                + " score=" + scoreLeft + "-" + scoreRight);
     }
 
     /**
