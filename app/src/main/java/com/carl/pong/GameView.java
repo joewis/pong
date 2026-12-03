@@ -174,6 +174,10 @@ public class GameView extends View implements Choreographer.FrameCallback {
     private long itemExpiresAt;
     private boolean ballCarriesFreeze, ballCarriesPoison, ballTurbo;
     private float speedCap;              // raised by turbo for the rest of the rally
+    /* The pace the rally has reached, without items. Paddle speed is a fraction of THIS,
+       never of the ball's actual speed: a paddle that scales with the ball keeps its
+       ratio through a turbo, which is exactly what made turbo do nothing. */
+    private float rallySpeed;
     private final long[] frozenUntil = new long[2];      // 0 = left, 1 = right
     private final long[] poisonedUntil = new long[2];
     private float humanTargetLeft, humanTargetRight;
@@ -357,6 +361,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
         ballVY = 0;
         trailCount = 0;
         ballSpeed = baseSpeed;
+        rallySpeed = baseSpeed;
         leftY = h / 2f;
         rightY = h / 2f;
         leftPrevY = leftY;
@@ -405,6 +410,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
         ballVX = 0;
         ballVY = 0;
         ballSpeed = baseSpeed;
+        rallySpeed = baseSpeed;
         trailCount = 0;
         spin = 0f;
         spinPhase = 0f;
@@ -647,7 +653,8 @@ public class GameView extends View implements Choreographer.FrameCallback {
         float offset = (yAt - centre) / (paddleH / 2f);
         offset = Math.max(-1f, Math.min(1f, offset));
 
-        ballSpeed = Math.min(speedCap, ballSpeed * 1.055f);
+        rallySpeed = Math.min(maxSpeed, rallySpeed * 1.055f);
+        ballSpeed = ballTurbo ? Math.min(speedCap, rallySpeed * 1.35f) : rallySpeed;
         float angle = offset * (float) (Math.PI * 0.34);   // up to ±61°
         float dir = leftSide ? 1f : -1f;
 
@@ -748,9 +755,11 @@ public class GameView extends View implements Choreographer.FrameCallback {
                 // The ceiling has to move with it: every paddle hit clamps the ball back
                 // to the normal maximum, so a turbo that only raised the speed would be
                 // erased by the next return.
+                // The paddle does not get faster with it: the ball is the thing that
+                // moved, and the hand opposite has to deal with the difference.
                 speedCap = maxSpeed * 1.35f;
-                ballSpeed = Math.min(speedCap, ballSpeed * 1.35f);
                 ballTurbo = true;
+                ballSpeed = Math.min(speedCap, rallySpeed * 1.35f);
                 break;
             default:
                 break;
@@ -769,7 +778,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
     private float planShot(boolean right, float intercept) {
         int idx = right ? 1 : 0;
         float opponentY = right ? leftY : rightY;
-        float oppSpeed = ballSpeed * 1.055f * SPEED_FACTOR[difficulty];
+        float oppSpeed = rallySpeed * SPEED_FACTOR[difficulty];
         float maxBend = achievableBend();
         float bestScore = -Float.MAX_VALUE;
         float bestContact = Math.max(wallTop + paddleH / 2f,
@@ -838,7 +847,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
 
     /** The strongest bend this paddle can put on the ball at the current speed. */
     private float achievableBend() {
-        float speed = ballSpeed * SPEED_FACTOR[difficulty];
+        float speed = rallySpeed * SPEED_FACTOR[difficulty];
         float reference = Math.max(1f, h * SPIN_REF);
         return SPIN_MAX * Math.min(1f, speed / reference);
     }
@@ -850,7 +859,8 @@ public class GameView extends View implements Choreographer.FrameCallback {
      * seconds, which only happens for a slow ball in a very wide court.
      */
     private float[] simulateShot(boolean leftSide, float contactY, float offset, float bend) {
-        float speed = Math.min(maxSpeed, ballSpeed * 1.055f);
+        float speed = Math.min(maxSpeed, rallySpeed * 1.055f);
+        if (ballTurbo) speed = Math.min(speedCap, speed * 1.35f);
         float angle = offset * (float) (Math.PI * 0.34);
         float dir = leftSide ? 1f : -1f;
         float vx = dir * speed * (float) Math.cos(angle);
@@ -919,7 +929,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
         }
 
         float target = right ? aiTargetYRight : aiTargetY;
-        float speed = ballSpeed * SPEED_FACTOR[difficulty];
+        float speed = rallySpeed * SPEED_FACTOR[difficulty];
         // A frozen paddle keeps its plans and loses its legs.
         if (effectActive(frozenUntil, right ? 1 : 0)) speed *= FROZEN_PACE;
 

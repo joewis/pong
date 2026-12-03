@@ -9,7 +9,7 @@ of the screen each, sitting at opposite ends.
 ![CPU vs CPU](docs/demo.png)
 ![An item on the field](docs/items.png)
 
-**Install:** download `Pong-3.0.apk` from [Releases](../../releases) and open it on the
+**Install:** download `Pong-3.1.apk` from [Releases](../../releases) and open it on the
 phone (allow "install unknown apps" for your browser or file manager when asked).
 MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
 
@@ -85,7 +85,8 @@ MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
     is what reduced accuracy means when the aim is a finger rather than a number.
   - **Turbo** — the ball runs 35% faster at once, and the ceiling rises with it. Without
     raising the ceiling the next paddle hit would clamp the ball straight back to the
-    normal maximum and the item would do nothing.
+    normal maximum. The paddles do not speed up with it: for the rest of the rally the
+    ball moves at 135% of the pace the hands are still playing at.
 - **Curveball (optional)** — a toggle on the menu before you start. On, the ball takes
   spin from how the paddle was travelling: swipe down as you hit and the ball bends
   down, swipe up and it bends up. Spin shows as two pips orbiting inside the ball, and
@@ -113,10 +114,15 @@ MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
 - **Frame-rate independent physics.** `dt` comes from Choreographer and is capped at
   50 ms so a stall cannot teleport the ball; speeds are in pixels per second.
 - **The computer predicts, it does not cheat.** It aims at where the ball will cross its
-  face, but it moves at a fraction of the ball's speed: 45% at EASY and NORMAL, 60% at
+  face, but it moves at a fraction of the rally's pace: 45% at EASY and NORMAL, 60% at
   HARD, 101% at IMPOSSIBLE. It follows a slow rally perfectly and can only catch a fast
   one from close by — which is what makes it beatable at the levels you can beat, and
   what makes it a wall at the one you cannot.
+- **Paddle speed is tied to the rally, not to the ball.** The pace a rally has reached
+  (base speed, plus 5.5% per return, capped) is tracked separately from the ball's actual
+  speed, and the paddles move as a fraction of *that*. Tying them to the ball's live speed
+  looks equivalent and is not: a turbo ball made the paddle 35% faster in the same instant,
+  so the ratio never changed and the item did nothing at all.
 - **Safe areas are respected.** Paddles sit inside the display cutout insets, so a
   notched phone does not clip them.
 - **Portrait and immersive** by manifest and by request, screen kept awake, system bars
