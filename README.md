@@ -10,7 +10,7 @@ of the screen each, sitting at opposite ends.
 ![An item on the field](docs/items.png)
 ![Two balls after a split](docs/split.png)
 
-**Install:** download `Pong-3.2.apk` from [Releases](../../releases) and open it on the
+**Install:** download `Pong-3.3.apk` from [Releases](../../releases) and open it on the
 phone (allow "install unknown apps" for your browser or file manager when asked).
 MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
 
@@ -79,8 +79,10 @@ MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
   touches the ball next — which is the other player, so an item is a weapon rather than a
   gift, and both paddles are trying to route the ball through it. An item that is left
   unplayed for seven seconds moves somewhere else rather than becoming furniture.
-  - **Frozen** — the hand that touches the ball moves at 15% of its speed for three
-    seconds. It keeps its plans and loses its legs.
+  - **Frozen** — the hand that touches the ball moves at 30% of its speed for 1.5
+    seconds. It keeps its plans and loses its legs. Deliberately short and shallow: the
+    effect can land on top of a split or a turbo, and a long helpless window on a
+    two-ball rally is a lost point rather than a handicap.
   - **Poison** — the hand that touches the ball aims badly for three seconds: the
     computer's misjudgement grows several times over, and a human's paddle shakes, which
     is what reduced accuracy means when the aim is a finger rather than a number.

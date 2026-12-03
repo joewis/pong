@@ -159,8 +159,11 @@ public class GameView extends View implements Choreographer.FrameCallback {
     private static final int ITEM_FROZEN = 0, ITEM_POISON = 1, ITEM_TURBO = 2, ITEM_SPLIT = 3;
     private static final String[] ITEM_NAMES = {"frozen", "poison", "turbo", "split"};
     private static final int[] ITEM_COLOURS = {0xFF7FD4FF, 0xFFC08CFF, 0xFFFF9A5E, 0xFF8FE3FF};
-    private static final long EFFECT_MS = 3000L;
-    private static final float FROZEN_PACE = 0.15f;      // x paddle speed while frozen
+    private static final long EFFECT_MS = 1500L;
+    /* Freeze is deliberately short and not too deep: it can land on top of a split or a
+       turbo, and a long helpless window on a two-ball rally is a lost point, not a
+       handicap. 1.5 s at 30% still costs the wide shot and still reads on screen. */
+    private static final float FROZEN_PACE = 0.30f;      // x paddle speed while frozen
     private static final float POISON_WOBBLE = 0.050f;   // x court height, human hands
     private static final float POISON_SIGMA = 3.5f;      // x aim error, computer hands
     private static final float ITEM_RADIUS = 0.055f;     // x court height
