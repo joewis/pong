@@ -167,12 +167,16 @@ public class GameView extends View implements Choreographer.FrameCallback {
     private static final float POISON_WOBBLE = 0.050f;   // x court height, human hands
     private static final float POISON_SIGMA = 3.5f;      // x aim error, computer hands
     private static final float ITEM_RADIUS = 0.055f;     // x court height
+    /* Items are events, not furniture. When one leaves the court the court stays empty
+       for a while, so an item is worth crossing for when it appears. */
+    private static final long ITEM_QUIET_MIN_MS = 4000L;
+    private static final long ITEM_QUIET_MAX_MS = 12000L;
+    private static final long ITEM_LIFETIME_MS = 6000L;
 
     private int itemType = -1;
     private float itemX, itemY, itemR;
     private long itemRespawnAt;
     private long itemExpiresAt;
-    private boolean ballCarriesFreeze, ballCarriesPoison, ballTurbo;
     private float speedCap;              // raised by turbo for the rest of the rally
     /* The pace the rally has reached, without items. Paddle speed is a fraction of THIS,
        never of the ball's actual speed: a paddle that scales with the ball keeps its
@@ -465,13 +469,11 @@ public class GameView extends View implements Choreographer.FrameCallback {
             b.spinPhase = 0f;
         }
         rallySpeed = baseSpeed;
-        ballCarriesFreeze = false;
-        ballCarriesPoison = false;
-        ballTurbo = false;
         speedCap = maxSpeed;
         frozenUntil[0] = frozenUntil[1] = 0L;
         poisonedUntil[0] = poisonedUntil[1] = 0L;
-        spawnItem();
+        itemType = -1;
+        itemRespawnAt = System.currentTimeMillis() + quietPeriod();
         serveTimer = 0.9f;
         state = SERVE;
     }
@@ -530,9 +532,11 @@ public class GameView extends View implements Choreographer.FrameCallback {
     private void update(float dt) {
         applyHumanControl(dt);
         if (state == PLAY && itemType >= 0 && System.currentTimeMillis() > itemExpiresAt) {
-            spawnItem();                    // relocate rather than sit in a dead corner
+            itemType = -1;                  // nobody played it: it leaves and the court rests
+            itemRespawnAt = System.currentTimeMillis() + quietPeriod();
+            log("PONG_ITEM_EXPIRE");
         } else if (itemType < 0 && state == PLAY && System.currentTimeMillis() > itemRespawnAt) {
-            spawnItem();                    // the field never stays empty for long
+            spawnItem();
         }
         if (state == SERVE) {
             serveTimer -= dt;
@@ -781,6 +785,12 @@ public class GameView extends View implements Choreographer.FrameCallback {
      * centre line, where every rally starts. Random type, random place: a fixed spawn
      * would make the same shot good every time.
      */
+    /** Nothing on the court for a while after an item leaves: an item is an event. */
+    private long quietPeriod() {
+        return ITEM_QUIET_MIN_MS
+                + (long) (rng.nextFloat() * (ITEM_QUIET_MAX_MS - ITEM_QUIET_MIN_MS));
+    }
+
     private void spawnItem() {
         itemType = rng.nextInt(4);
         itemR = h * ITEM_RADIUS;
@@ -793,8 +803,10 @@ public class GameView extends View implements Choreographer.FrameCallback {
             itemY = yMin + rng.nextFloat() * (yMax - yMin);
             if (Math.abs(itemX - w / 2f) > itemR * 2.2f) break;   // not sitting on the net
         }
-        // An item nobody can reach is furniture: it moves on after a while.
-        itemExpiresAt = System.currentTimeMillis() + 7000L;
+        // An item nobody can reach is furniture: it goes away after a while, and the court
+        // rests before the next one.
+        itemExpiresAt = System.currentTimeMillis() + ITEM_LIFETIME_MS;
+        log("PONG_ITEM_SPAWN type=" + ITEM_NAMES[itemType]);
     }
 
     /** True when the segment the ball travelled this frame passed over the item. */
@@ -818,7 +830,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
     private void takeItem(Ball ball) {
         int type = itemType;
         itemType = -1;
-        itemRespawnAt = System.currentTimeMillis() + 700L;
+        itemRespawnAt = System.currentTimeMillis() + quietPeriod();
         switch (type) {
             case ITEM_FROZEN:
                 ball.carriesFreeze = true;

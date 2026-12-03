@@ -10,7 +10,7 @@ of the screen each, sitting at opposite ends.
 ![An item on the field](docs/items.png)
 ![Two balls after a split](docs/split.png)
 
-**Install:** download `Pong-3.3.apk` from [Releases](../../releases) and open it on the
+**Install:** download `Pong-3.4.apk` from [Releases](../../releases) and open it on the
 phone (allow "install unknown apps" for your browser or file manager when asked).
 MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
 
@@ -77,8 +77,13 @@ MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
 - **Items** — one is on the field at a time, at a random place and of a random kind. The
   ball picks the effect up by passing over it, and the effect lands on the hand that
   touches the ball next — which is the other player, so an item is a weapon rather than a
-  gift, and both paddles are trying to route the ball through it. An item that is left
-  unplayed for seven seconds moves somewhere else rather than becoming furniture.
+  gift, and both paddles are trying to route the ball through it.
+  **They arrive at random times, and the court rests in between**: after an item is taken
+  or leaves, nothing appears for four to twelve seconds. An item nobody plays leaves after
+  six seconds. Measured over a five-minute match: an item every 11 seconds, the court
+  empty for nine seconds after each one, five or six items a minute. An item that is
+  always there is scenery; one that shows up every so often is worth crossing the court
+  for.
   - **Frozen** — the hand that touches the ball moves at 30% of its speed for 1.5
     seconds. It keeps its plans and loses its legs. Deliberately short and shallow: the
     effect can land on top of a split or a turbo, and a long helpless window on a
@@ -94,7 +99,13 @@ MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
     apart. Each is a ball in its own right: its own speed, spin, trail and carried
     effects. The point goes to whoever first lets *either* ball past them, so a split is
     a scramble rather than a duel. A paddle can only be in one place: the computer plays
-    whichever ball reaches it first and accepts that the other is a coin toss.
+    whichever ball reaches it first.
+    Two things keep it from being a free point: the twin peels off three tenths of a
+    second after the original, and it travels at 90% of the rally pace, so the pair never
+    arrives together and the second arrival is a chase rather than a formality. A turbo is
+    not inherited — the item sped up one ball, and a split does not double the gift.
+    Measured on IMPOSSIBLE: splits that became a point within three seconds fell from 46%
+    to 25%, and at full pace from a median of 1.0 s to 4.0 s.
 - **Curveball (optional)** — a toggle on the menu before you start. On, the ball takes
   spin from how the paddle was travelling: swipe down as you hit and the ball bends
   down, swipe up and it bends up. Spin shows as two pips orbiting inside the ball, and
