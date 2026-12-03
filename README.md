@@ -8,8 +8,9 @@ of the screen each, sitting at opposite ends.
 ![Gameplay](docs/gameplay.png)
 ![CPU vs CPU](docs/demo.png)
 ![An item on the field](docs/items.png)
+![Two balls after a split](docs/split.png)
 
-**Install:** download `Pong-3.1.apk` from [Releases](../../releases) and open it on the
+**Install:** download `Pong-3.2.apk` from [Releases](../../releases) and open it on the
 phone (allow "install unknown apps" for your browser or file manager when asked).
 MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
 
@@ -87,6 +88,11 @@ MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
     raising the ceiling the next paddle hit would clamp the ball straight back to the
     normal maximum. The paddles do not speed up with it: for the rest of the rally the
     ball moves at 135% of the pace the hands are still playing at.
+  - **Split** — the ball becomes two for the rest of the rally, thrown twelve degrees
+    apart. Each is a ball in its own right: its own speed, spin, trail and carried
+    effects. The point goes to whoever first lets *either* ball past them, so a split is
+    a scramble rather than a duel. A paddle can only be in one place: the computer plays
+    whichever ball reaches it first and accepts that the other is a coin toss.
 - **Curveball (optional)** — a toggle on the menu before you start. On, the ball takes
   spin from how the paddle was travelling: swipe down as you hit and the ball bends
   down, swipe up and it bends up. Spin shows as two pips orbiting inside the ball, and
