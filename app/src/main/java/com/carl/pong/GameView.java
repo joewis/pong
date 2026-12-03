@@ -72,10 +72,13 @@ public class GameView extends View implements Choreographer.FrameCallback {
     // its only other edge is reading spin once the ball is past the net.
     private static final float[] AIM_SIGMA = {0.100f, 0.050f, 0.050f, 0f};    // x view height
     private static final float[] SPEED_FACTOR = {0.45f, 0.45f, 0.60f, 1.01f}; // x ball speed
-    /* How far off-centre each level meets the ball, as a fraction of the paddle's half
-       length. A centre hit returns flat and safe; the corner is what puts an angle on the
-       ball, and the angle is what the opponent has to run down. */
-    private static final float[] ATTACK_OFFSET = {0.30f, 0.55f, 0.78f, 0.92f};
+    /* The two things a paddle actually controls at contact: how far off centre it takes
+       the ball, and which way it is swinging (the only input to the spin). Every
+       combination is a candidate shot, flown forward with the ball's own physics and
+       judged by how far the opponent has to run. */
+    private static final float[] SHOT_OFFSETS = {-0.90f, -0.65f, -0.40f, -0.20f, 0f,
+                                                 0.20f, 0.40f, 0.65f, 0.90f};
+    private static final float[] SHOT_BENDS = {0f, -1f, 1f};   // x achievable bend
     private static final String[] LEVEL_NAMES = {"EASY", "NORMAL", "HARD", "IMPOSSIBLE"};
 
     private static final int INK = 0xFF0B0F14;
@@ -148,6 +151,10 @@ public class GameView extends View implements Choreographer.FrameCallback {
     private long lastAiThink;
     private float aiTargetY;
     private float aiTargetYRight;
+    private final float[] plannedOffset = new float[2];
+    private final float[] plannedBend = new float[2];
+    private final float[] plannedContact = new float[2];
+    private long lastPlanLog;
     private long lastAiThinkRight;
 
     private int scoreLeft, scoreRight;
@@ -599,6 +606,137 @@ public class GameView extends View implements Choreographer.FrameCallback {
      * but it moves at a fraction of the ball's speed. That ceiling is what makes it
      * beatable: it follows a slow rally perfectly and a fast one only from close by.
      */
+    /**
+     * Picks the shot the computer will play. Each candidate fixes a contact offset and a
+     * swing direction; both are flown to the far face with the ball's own physics —
+     * rotation, decay and the stall guard included, so a shot whose curve would die mid
+     * flight is planned as the straight ball it becomes. The winner is the one that leaves
+     * the opponent the most ground to cover beyond what their own speed allows.
+     */
+    private float planShot(boolean right, float intercept) {
+        int idx = right ? 1 : 0;
+        float opponentY = right ? leftY : rightY;
+        float oppSpeed = ballSpeed * 1.055f * SPEED_FACTOR[difficulty];
+        float maxBend = achievableBend();
+        float bestScore = -Float.MAX_VALUE;
+        float bestContact = Math.max(wallTop + paddleH / 2f,
+                Math.min(wallBottom - paddleH / 2f, intercept));
+        float bestOffset = 0f;
+        float bestBend = 0f;
+        float bestArrival = intercept;
+        float bestMargin = 0f;
+
+        for (float offset : SHOT_OFFSETS) {
+            float contact = intercept - offset * paddleH / 2f;
+            if (contact < wallTop + paddleH / 2f || contact > wallBottom - paddleH / 2f) {
+                continue;                       // the paddle has no room to stand there
+            }
+            for (float bendScale : SHOT_BENDS) {
+                if (!curveEnabled && bendScale != 0f) continue;
+                float bend = bendScale * maxBend;
+                float[] shot = simulateShot(!right, contact, offset, bend);
+                if (shot == null) continue;
+
+                // What the opponent can cover in the flight time, plus the reach of a
+                // paddle and the ball's radius. Anything beyond that is a winner; short
+                // of it, the shot still wins if it makes them run furthest.
+                float reach = oppSpeed * shot[1] + paddleH / 2f + ballR;
+                float margin = Math.abs(shot[0] - opponentY) - reach;
+                // Bend is worth a good deal on top: a curving ball is harder to read
+                // than a flat one even when it arrives at the same place.
+                //
+                // In the demo it is worth much more. A hook flies a longer path, and a
+                // longer path gives the opponent more time to cross, so against an equal
+                // opponent the straight ball is always the better tennis. In an
+                // exhibition the shot worth watching is the shot worth playing, and the
+                // demo has no score to protect.
+                float style = mode == MODE_DEMO ? 400f : 20f;
+                float score = margin + Math.abs(bend) * style;
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestContact = contact;
+                    bestOffset = offset;
+                    bestBend = bend;
+                    bestArrival = shot[0];
+                    bestMargin = margin;
+                }
+            }
+        }
+
+        plannedOffset[idx] = bestOffset;
+        plannedBend[idx] = bestBend;
+        plannedContact[idx] = bestContact;
+
+        if (BuildConfig.DEBUG) {
+            long now = System.currentTimeMillis();
+            if (now - lastPlanLog > 900) {
+                lastPlanLog = now;
+                log(String.format(Locale.US,
+                        "PONG_PLAN side=%s offset=%.2f bend=%.2f aim=%.0f opp=%.0f margin=%.0f",
+                        right ? "right" : "left", bestOffset, bestBend, bestArrival,
+                        opponentY, bestMargin));
+            }
+        }
+        return bestContact;
+    }
+
+    /** The strongest bend this paddle can put on the ball at the current speed. */
+    private float achievableBend() {
+        float speed = ballSpeed * SPEED_FACTOR[difficulty];
+        float reference = Math.max(1f, h * SPIN_REF);
+        return SPIN_MAX * Math.min(1f, speed / reference);
+    }
+
+    /**
+     * Flies one candidate shot to the far face and reports {arrivalY, flightSeconds}.
+     * A mirror of the live ball: rotate the velocity, guard against stalling the curl,
+     * decay the spin, bounce off the walls. Null if it does not arrive within four
+     * seconds, which only happens for a slow ball in a very wide court.
+     */
+    private float[] simulateShot(boolean leftSide, float contactY, float offset, float bend) {
+        float speed = Math.min(maxSpeed, ballSpeed * 1.055f);
+        float angle = offset * (float) (Math.PI * 0.34);
+        float dir = leftSide ? 1f : -1f;
+        float vx = dir * speed * (float) Math.cos(angle);
+        float vy = speed * (float) Math.sin(angle);
+        float x = leftSide ? leftPaddleX + paddleW + ballR : rightPaddleX - ballR;
+        float y = contactY;
+        // Bounce stores spin with a per-side sign flip; bend keeps one meaning for both
+        // paddles: positive bends the ball down the screen.
+        float s = bend * (leftSide ? 1f : -1f);
+        float face = leftSide ? rightPaddleX - ballR : leftPaddleX + paddleW + ballR;
+        float step = 1f / 60f;
+
+        for (int i = 0; i < 240; i++) {
+            float ang = s * step;
+            float c = (float) Math.cos(ang);
+            float sn = (float) Math.sin(ang);
+            float nvx = vx * c - vy * sn;
+            float nvy = vx * sn + vy * c;
+            if (Math.abs(nvy) < Math.abs(nvx) * CURVE_GUARD) {
+                vx = nvx;
+                vy = nvy;
+            } else {
+                s = 0f;                         // same stall guard the live ball uses
+            }
+            s *= (float) Math.exp(-SPIN_DECAY * step);
+
+            x += vx * step;
+            y += vy * step;
+            if (y - ballR < wallTop) {
+                y = wallTop + ballR;
+                vy = Math.abs(vy);
+            } else if (y + ballR > wallBottom) {
+                y = wallBottom - ballR;
+                vy = -Math.abs(vy);
+            }
+            if (leftSide ? x >= face : x <= face) {
+                return new float[]{y, (i + 1) * step};
+            }
+        }
+        return null;
+    }
+
     /** Seconds until the ball reaches the face this paddle defends; negative if it won't. */
     private float timeToContact(boolean right) {
         boolean incoming = right ? ballVX > 0 : ballVX < 0;
@@ -628,15 +766,17 @@ public class GameView extends View implements Choreographer.FrameCallback {
         // at the last moment is what puts velocity on the paddle as the ball arrives, and
         // velocity at contact is the whole input to the spin. Without it the computer
         // meets every ball dead still and the ball never curves.
-        if (curveEnabled && difficulty >= NORMAL) {
+        float planned = plannedBend[right ? 1 : 0];
+        float sweep = Math.abs(planned) < 0.05f ? 0f : Math.signum(planned);
+        if (curveEnabled && sweep != 0f) {
             float t = timeToContact(right);
             if (t > 0f) {
-                float opponent = right ? leftY : rightY;
-                float attackSign = opponent < h / 2f ? 1f : -1f;   // same side aimTarget picks
-                float wind = paddleH * 0.45f * attackSign;
-                float strikeTime = Math.abs(wind) / Math.max(1f, speed);
+                // The swing is chosen by the planner, so the park is on the far side of
+                // it: swing down at the ball and the paddle waits above it.
+                float wind = paddleH * 0.45f;
+                float strikeTime = wind / Math.max(1f, speed);
                 if (t > strikeTime * 1.15f) {
-                    target = target - wind;      // stand back: the swing is not due yet
+                    target = target - sweep * wind;
                 }
             }
         }
@@ -692,17 +832,12 @@ public class GameView extends View implements Choreographer.FrameCallback {
             intercept += (float) rng.nextGaussian() * sigma;
         }
 
-        // Attack: meet the ball near the edge of the paddle, on the half of the court
-        // the opponent has left. The angle out of an edge hit is up to 61 degrees, so
-        // the return is a shot to be run down rather than a rally ball down the middle.
-        float attack = ATTACK_OFFSET[level];
-        if (attack > 0f) {
-            float opponent = right ? leftY : rightY;
-            float offset = opponent < h / 2f ? attack : -attack;
-            intercept -= offset * paddleH / 2f;
-        }
+        // Attack: choose the shot first, then stand where it requires. Meeting the ball
+        // off-centre and taking whatever angle came out of it put the ball back beside
+        // the other paddle as often as not, which is a rally nobody has to run for.
+        float contact = planShot(right, intercept);
         return Math.max(wallTop + paddleH / 2f,
-                Math.min(wallBottom - paddleH / 2f, intercept));
+                Math.min(wallBottom - paddleH / 2f, contact));
     }
 
     /**

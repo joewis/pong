@@ -8,7 +8,7 @@ of the screen each, sitting at opposite ends.
 ![Gameplay](docs/gameplay.png)
 ![CPU vs CPU](docs/demo.png)
 
-**Install:** download `Pong-1.9.apk` from [Releases](../../releases) and open it on the
+**Install:** download `Pong-2.0.apk` from [Releases](../../releases) and open it on the
 phone (allow "install unknown apps" for your browser or file manager when asked).
 MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
 
@@ -24,12 +24,12 @@ MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
   badly, both drift back to the middle between shots — and differ only in that NORMAL
   works out the spin once the ball is past the net, so a curveball stops being a free
   point. HARD is a different opponent: quicker, more accurate, and it reads spin the
-  whole way. IMPOSSIBLE never errs and returns the ball into the half of the court your
-  paddle is not standing in. Every level attacks to some degree: the computer meets the
-  ball towards the *edge* of its paddle rather than the middle — 30% of the half-length
-  at EASY, 92% at IMPOSSIBLE — because the angle out of an edge hit runs to 61 degrees
-  while a centre hit comes back flat. There is no rubber-banding: a level is a
-  consistent opponent.
+  whole way. IMPOSSIBLE never errs. Every level plays the ball rather than merely
+  returning it: it flies a set of candidate shots forward — contact point and swing
+  direction are the only two things a paddle controls — and keeps the one that leaves you
+  the most ground to cover beyond what your own speed allows. Aiming at the half of the
+  court you have left is the crudest version of that idea; this is the whole search.
+  There is no rubber-banding: a level is a consistent opponent.
 - **2 PLAYERS** — the two of you sit at opposite ends of the phone. The half of the
   screen nearest you is yours: the near end takes the mint paddle, the far end the amber
   one, and the end screen says **YOU WIN!** turned to face whoever won.
@@ -37,14 +37,15 @@ MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
   simply lets the match play. Nothing to touch: any tap returns to the menu, which the
   opening seconds say on screen. Both paddles play at the level selected on the menu, so
   the demo shows the difficulty ladder rather than a fixed exhibition, and it switches
-  curveball on by itself — a showcase without spin is the boring case. At **IMPOSSIBLE**
-  that means a dead heat: the level is defined as never erring, and a paddle that reads
-  the ball perfectly while moving 1% faster than it returns every shot — measured, 61
-  returns in two minutes with the spin pinned at the 1.8 rad/s ceiling and not one point.
-  Pick HARD to watch a match that finishes (a point roughly every twenty seconds);
-  IMPOSSIBLE is there to see what flawless looks like, and it looks like a rally that
-  never ends. Watching the demo is also the cheapest way to see what a level does before
-  you play it.
+  curveball on by itself — a showcase without spin is the boring case. It also plays for
+  show: between two shots of similar merit it takes the hooked one, which a match would
+  not do, because a curving ball follows a longer path and a longer path hands the
+  opponent more time to cross. At **IMPOSSIBLE** that still adds up to a dead heat: the
+  level never errs, the paddle reads the ball perfectly and moves 1% faster than it, so
+  every shot comes back — measured, 102 returns in two minutes, every one of them bending
+  at 1.8 rad/s, and no point. Pick HARD to watch a match that finishes (3-1 in a hundred
+  seconds, a point roughly every twenty-three); IMPOSSIBLE is there to see what flawless
+  looks like, and it looks like a rally that never ends.
 - **Control** — touch anywhere in your half and your paddle jumps to your finger, then
   follows it. It is not steered towards your finger with any easing: the finger *is*
   the paddle, because lag is what makes a touch Pong feel broken.
@@ -57,6 +58,14 @@ MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
   That swing is the same swipe a hand makes, and it is the entire input to the spin: a
   paddle that arrives early and waits dead still returns a flat ball every time, which
   is what used to make the rallies look like a metronome.
+- **The shot is chosen, not improvised.** Before it moves, the computer flies every
+  candidate shot — nine contact points by three swings — forward with the ball's own
+  physics: the same rotation, the same decay, the same guard that stops a curl from
+  stalling. Each is scored by how far the far paddle has to travel beyond what its speed
+  can cover in the flight time, so the winner is a shot into ground the opponent does not
+  hold. A shot that would stall its own curve is planned as the straight ball it becomes,
+  which is why the computer takes the ball near the middle when it wants a hook and near
+  the edge when it wants an angle — the two cannot be had at once.
 - **Curveball (optional)** — a toggle on the menu before you start. On, the ball takes
   spin from how the paddle was travelling: swipe down as you hit and the ball bends
   down, swipe up and it bends up. Spin shows as two pips orbiting inside the ball, and
