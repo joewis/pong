@@ -91,7 +91,12 @@ public class GameView extends View implements Choreographer.FrameCallback {
 
     private int state = MENU;
     private int pausedFrom = -1;
-    private boolean twoPlayer;
+    /** One mode field, three cases: what differs is only which side a human holds. */
+    private static final int MODE_VS_CPU = 0;   // human right, computer left
+    private static final int MODE_TWO    = 1;   // a human at each end
+    private static final int MODE_DEMO   = 2;   // computer at both ends, no input
+    private static final String[] MODE_NAMES = {"vs_cpu", "two", "cpu_vs_cpu"};
+    private int mode = MODE_VS_CPU;
 
     private float w, h;
     private float paddleW, paddleH, ballR;
@@ -138,6 +143,8 @@ public class GameView extends View implements Choreographer.FrameCallback {
     private boolean autoPlay;      // debug harness: a stand-in opponent, see startMatch
     private long lastAiThink;
     private float aiTargetY;
+    private float aiTargetYRight;
+    private long lastAiThinkRight;
 
     private int scoreLeft, scoreRight;
 
@@ -147,6 +154,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
     private boolean running;
     private long lastFrameNanos;
     private long lastCaptureCheck;
+    private long demoHintUntil;
 
     private final float[] trailX = new float[45];
     private final float[] trailY = new float[45];
@@ -155,6 +163,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
 
     private final RectF cpuButton = new RectF();
     private final RectF twoButton = new RectF();
+    private final RectF demoButton = new RectF();
     private final RectF curveButton = new RectF();
     private final RectF[] diffPills = {new RectF(), new RectF(), new RectF(), new RectF()};
 
@@ -274,15 +283,17 @@ public class GameView extends View implements Choreographer.FrameCallback {
         // while landscape keeps its wide pairing.
         menuW = screenW;
         menuH = screenH;
-        float bw = portraitScreen ? Math.min(menuW * 0.43f, typeU * 0.46f)
-                                  : Math.min(menuW * 0.27f, menuH * 0.46f);
         float bh = Math.min(menuH * 0.170f, typeU * 0.24f);
-        float gap = portraitScreen ? menuW * 0.05f : menuW * 0.045f;
+        float gap = menuW * 0.030f;
         float cy = menuH * 0.560f;
-        cpuButton.set(menuW / 2f - bw - gap / 2f, cy - bh / 2f,
-                menuW / 2f - gap / 2f, cy + bh / 2f);
-        twoButton.set(menuW / 2f + gap / 2f, cy - bh / 2f,
-                menuW / 2f + bw + gap / 2f, cy + bh / 2f);
+        // Three modes share one row now, so each card is sized from the space three
+        // need. Two cards used 43% of the width in portrait; three get 30%.
+        float bw = Math.min((menuW * 0.94f - gap * 2f) / 3f, menuH * 0.46f);
+        float rowLeft = menuW / 2f - (bw * 1.5f + gap);
+        cpuButton.set(rowLeft, cy - bh / 2f, rowLeft + bw, cy + bh / 2f);
+        twoButton.set(rowLeft + bw + gap, cy - bh / 2f, rowLeft + bw * 2f + gap, cy + bh / 2f);
+        demoButton.set(rowLeft + (bw + gap) * 2f, cy - bh / 2f,
+                rowLeft + bw * 3f + gap * 2f, cy + bh / 2f);
 
         float total = Math.min(menuW * 0.80f, menuH * 1.16f);
         float pillGap = total * 0.018f;
@@ -323,22 +334,27 @@ public class GameView extends View implements Choreographer.FrameCallback {
 
     /* ------------------------------------------------------------- match flow */
 
-    private void startMatch(boolean versusComputer) {
-        twoPlayer = !versusComputer;
+    private void startMatch(int newMode) {
+        mode = newMode;
         scoreLeft = 0;
         scoreRight = 0;
         resetBallToCentre();
         serve((Math.random() < 0.5) ? -1 : 1);
         autoPlay = BuildConfig.DEBUG && new File(
                 getContext().getExternalFilesDir(null), "autoplay.req").exists();
-        log("PONG_MATCH mode=" + (twoPlayer ? "two" : "cpu")
-                + (twoPlayer ? "" : " difficulty=" + LEVEL_NAMES[difficulty]));
+        // The exit hint is a caption, not furniture: it is only useful in the first
+        // seconds, and after that it would sit on top of the paddles for the whole match.
+        demoHintUntil = mode == MODE_DEMO ? System.currentTimeMillis() + 4500L : 0L;
+        log("PONG_MATCH mode=" + MODE_NAMES[mode]
+                + (mode == MODE_TWO ? "" : " difficulty=" + LEVEL_NAMES[difficulty]));
     }
 
     private void serve(int dir) {
         serveDir = dir;
         aiTargetY = h / 2f;
+        aiTargetYRight = h / 2f;
         lastAiThink = 0;
+        lastAiThinkRight = 0;
         ballX = w / 2f;
         ballY = h / 2f;
         prevX = ballX;
@@ -382,9 +398,12 @@ public class GameView extends View implements Choreographer.FrameCallback {
         if (state != PLAY) return;
 
         trackPaddleVelocities(dt);
-        if (autoPlay) driveStandInPlayer();
+        if (autoPlay && mode != MODE_DEMO) driveStandInPlayer();
         stepBall(dt);
-        if (!twoPlayer) stepComputer(dt);
+        // The computer defends the left end in every mode but two-player; the demo adds
+        // a second mind at the right end, so both paddles play themselves.
+        if (mode != MODE_TWO) stepComputer(dt, false);
+        if (mode == MODE_DEMO) stepComputer(dt, true);
     }
 
     /**
@@ -396,7 +415,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
         // The human holds the right paddle, so that is the side the stand-in plays in
         // one-player mode. In a two-player match it takes the left end instead, which
         // lets a test run reach the end screen that turns toward the top player.
-        boolean driveRight = !twoPlayer;
+        boolean driveRight = mode == MODE_VS_CPU;
         boolean incoming = driveRight ? ballVX > 0 : ballVX < 0;
         if (!incoming) {
             if (driveRight) rightY = clampY(rightY + (h / 2f - rightY) * 0.06f);
@@ -568,21 +587,39 @@ public class GameView extends View implements Choreographer.FrameCallback {
      * but it moves at a fraction of the ball's speed. That ceiling is what makes it
      * beatable: it follows a slow rally perfectly and a fast one only from close by.
      */
-    private void stepComputer(float dt) {
+    /**
+     * The level the computer actually plays at. Demo caps it: at IMPOSSIBLE the paddle
+     * is faster than the ball and reads it perfectly, so two clones of it return every
+     * shot and a demo match would never reach a point. Measured: 68 rallies, no score.
+     */
+    private int aiLevel() {
+        return mode == MODE_DEMO ? Math.min(difficulty, HARD) : difficulty;
+    }
+
+    private void stepComputer(float dt, boolean right) {
         long now = System.currentTimeMillis();
-        if (now - lastAiThink >= REACTION_MS[difficulty]) {
-            lastAiThink = now;
-            aiTargetY = aimTarget();
+        long lastThink = right ? lastAiThinkRight : lastAiThink;
+        if (now - lastThink >= REACTION_MS[aiLevel()]) {
+            if (right) {
+                lastAiThinkRight = now;
+                aiTargetYRight = aimTarget(true);
+            } else {
+                lastAiThink = now;
+                aiTargetY = aimTarget(false);
+            }
         }
 
-        float maxStep = ballSpeed * SPEED_FACTOR[difficulty] * dt;
-        float diff = aiTargetY - leftY;
+        float target = right ? aiTargetYRight : aiTargetY;
+        float maxStep = ballSpeed * SPEED_FACTOR[aiLevel()] * dt;
+        float diff = target - (right ? rightY : leftY);
         if (Math.abs(diff) > maxStep) {
-            leftY += Math.signum(diff) * maxStep;
+            if (right) rightY += Math.signum(diff) * maxStep;
+            else leftY += Math.signum(diff) * maxStep;
         } else {
-            leftY = aiTargetY;
+            if (right) rightY = target;
+            else leftY = target;
         }
-        clampPaddle(false);
+        clampPaddle(right);
     }
 
     /**
@@ -591,24 +628,26 @@ public class GameView extends View implements Choreographer.FrameCallback {
      * straight line and reconsiders four times a second, IMPOSSIBLE knows the truth and
      * also chooses where to send the ball back.
      */
-    private float aimTarget() {
-        // The computer defends the left paddle now, so the ball is only coming at it
-        // while it travels left. Between shots a person drifts back to the middle.
-        if (ballVX >= 0) {
+    private float aimTarget(boolean right) {
+        // The computer only has something to read while the ball travels toward its own
+        // end. Between shots a person drifts back to the middle.
+        boolean incoming = right ? ballVX > 0 : ballVX < 0;
+        if (!incoming) {
             // The two beginner levels wander back toward the middle between shots
             // instead of holding a guard position; that is what makes them beatable.
-            return difficulty <= NORMAL ? h / 2f : leftY;
+            return aiLevel() <= NORMAL ? h / 2f : (right ? rightY : leftY);
         }
 
-        float face = leftPaddleX + paddleW + ballR;
+        float face = right ? rightPaddleX - ballR : leftPaddleX + paddleW + ballR;
         // EASY never reads spin; NORMAL and HARD read it once the ball is past the net,
         // which is roughly when a person would have seen the bend develop.
-        boolean readsSpin = difficulty == IMPOSSIBLE
-                || (difficulty >= NORMAL && ballX > w * 0.5f);
+        int level = aiLevel();
+        boolean readsSpin = level == IMPOSSIBLE
+                || (level >= NORMAL && ballX > w * 0.5f);
 
         float intercept;
         if (curveEnabled && spin != 0f && readsSpin) {
-            intercept = predictWithCurve(face, false);
+            intercept = predictWithCurve(face, right);
         } else {
             float time = (face - ballX) / ballVX;
             intercept = time > 0 ? ballY + ballVY * time : ballY;
@@ -616,7 +655,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
         intercept = foldIntoCourt(intercept);
 
         // Misjudgement, worse the faster the ball is travelling.
-        float sigma = AIM_SIGMA[difficulty] * h
+        float sigma = AIM_SIGMA[level] * h
                 * Math.min(2f, ballSpeed / Math.max(1f, baseSpeed));
         if (sigma > 0f) {
             intercept += (float) rng.nextGaussian() * sigma;
@@ -624,8 +663,9 @@ public class GameView extends View implements Choreographer.FrameCallback {
 
         // Impossible does not merely survive the rally: it picks the half of the court
         // the player's paddle is not standing in, by meeting the ball off-centre.
-        if (difficulty == IMPOSSIBLE) {
-            float offset = rightY < h / 2f ? 0.8f : -0.8f;
+        if (level == IMPOSSIBLE) {
+            float opponent = right ? leftY : rightY;
+            float offset = opponent < h / 2f ? 0.8f : -0.8f;
             intercept -= offset * paddleH / 2f;
         }
         return Math.max(wallTop + paddleH / 2f,
@@ -721,9 +761,11 @@ public class GameView extends View implements Choreographer.FrameCallback {
 
                 if (state == MENU) {
                     if (cpuButton.contains(x, y)) {
-                        startMatch(true);
+                        startMatch(MODE_VS_CPU);
                     } else if (twoButton.contains(x, y)) {
-                        startMatch(false);
+                        startMatch(MODE_TWO);
+                    } else if (demoButton.contains(x, y)) {
+                        startMatch(MODE_DEMO);
                     } else if (tapDifficulty(x, y)) {
                         // handled
                     } else if (curveButton.contains(x, y)) {
@@ -748,7 +790,15 @@ public class GameView extends View implements Choreographer.FrameCallback {
                 }
 
                 int id = e.getPointerId(index);
-                if (twoPlayer) {
+                if (mode == MODE_DEMO) {
+                    // Nobody holds a paddle here, so a touch is only ever "I have seen
+                    // enough" — leaving the demo needs no hidden gesture.
+                    state = MENU;
+                    resetBallToCentre();
+                    invalidate();
+                    return true;
+                }
+                if (mode == MODE_TWO) {
                     if (courtX(x, y) < w / 2f) {
                         leftPointer = id;
                         leftY = clampY(courtY(x, y));
@@ -938,6 +988,22 @@ public class GameView extends View implements Choreographer.FrameCallback {
         beginCourt(canvas);
         drawLives(canvas);
         endCourt(canvas);
+
+        // A spectator needs one instruction: how to leave. It fades after the opening
+        // seconds, because a permanent caption would sit on the paddles it describes.
+        if (mode == MODE_DEMO && state != OVER
+                && System.currentTimeMillis() < demoHintUntil) {
+            float hw = menuW * 0.34f;
+            float hh = typeU * 0.075f;
+            paint.setColor(0xCC070A0E);
+            rect.set(menuW / 2f - hw, menuH * 0.5f - hh, menuW / 2f + hw, menuH * 0.5f + hh);
+            canvas.drawRoundRect(rect, hh, hh, paint);
+            text.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+            text.setTextAlign(Paint.Align.CENTER);
+            text.setColor(0xDDF4F7FA);
+            fittedText(canvas, "CPU vs CPU \u00b7 tap to exit", menuW / 2f,
+                    menuH * 0.5f + typeU * 0.012f, typeU * 0.034f, hw * 1.8f);
+        }
     }
 
     /**
@@ -1139,6 +1205,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
 
         button(canvas, cpuButton, "1 PLAYER", AMBER, AMBER);
         button(canvas, twoButton, "2 PLAYERS", AMBER, MINT);
+        button(canvas, demoButton, "CPU vs CPU", MINT, AMBER);
 
         text.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
         text.setColor(0x999FB0C2);
@@ -1268,7 +1335,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
         // 180 degrees and the result is turned to their side when they win. The mint
         // player at the near end reads it upright. One-player keeps it upright always,
         // since the human is the one holding the phone.
-        boolean turn = twoPlayer && leftWon;
+        boolean turn = mode == MODE_TWO && leftWon;
         canvas.save();
         if (turn) canvas.rotate(180f, menuW / 2f, menuH / 2f);
 
@@ -1280,9 +1347,11 @@ public class GameView extends View implements Choreographer.FrameCallback {
         text.setColor(colourOf(leftWon));
         // Both players see the same words: it is turned to the winner, so it reads
         // "you win" to them and is simply upside down to anyone on the other end.
-        String who = twoPlayer
+        String who = mode == MODE_TWO
                 ? "YOU WIN!"
-                : (leftWon ? "COMPUTER WINS" : "YOU WIN!");
+                : mode == MODE_DEMO
+                        ? (leftWon ? "AMBER WINS" : "MINT WINS")
+                        : (leftWon ? "COMPUTER WINS" : "YOU WIN!");
         fittedText(canvas, who, menuW / 2f, menuH * 0.46f, typeU * 0.105f, menuW * 0.90f);
 
         // No final score line: the losing strip is empty and the winning one still

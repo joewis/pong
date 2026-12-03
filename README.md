@@ -6,8 +6,9 @@ of the screen each, sitting at opposite ends.
 
 ![Menu](docs/menu.png)
 ![Gameplay](docs/gameplay.png)
+![CPU vs CPU](docs/demo.png)
 
-**Install:** download `Pong-1.6.apk` from [Releases](../../releases) and open it on the
+**Install:** download `Pong-1.7.apk` from [Releases](../../releases) and open it on the
 phone (allow "install unknown apps" for your browser or file manager when asked).
 MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
 
@@ -29,6 +30,14 @@ MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
 - **2 PLAYERS** — the two of you sit at opposite ends of the phone. The half of the
   screen nearest you is yours: the near end takes the mint paddle, the far end the amber
   one, and the end screen says **YOU WIN!** turned to face whoever won.
+- **CPU vs CPU** — the third mode on the menu hands both paddles to the computer and
+  simply lets the match play. Nothing to touch: any tap returns to the menu, which the
+  opening seconds say on screen. It is the same opponent on both ends at the level you
+  picked, so the demo shows the difficulty ladder rather than a fixed exhibition — with
+  one exception, because two IMPOSSIBLE paddles are faster than the ball *and* read it
+  perfectly, and their match never reaches a point (measured: 68 rallies, no score). The
+  demo therefore caps both sides at HARD. Watching it is also the cheapest way to see
+  what a level actually does before you play it.
 - **Control** — touch anywhere in your half and your paddle jumps to your finger, then
   follows it. It is not steered towards your finger with any easing: the finger *is*
   the paddle, because lag is what makes a touch Pong feel broken.
