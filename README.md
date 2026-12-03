@@ -8,7 +8,7 @@ of the screen each, sitting at opposite ends.
 ![Gameplay](docs/gameplay.png)
 ![CPU vs CPU](docs/demo.png)
 
-**Install:** download `Pong-1.7.apk` from [Releases](../../releases) and open it on the
+**Install:** download `Pong-1.8.apk` from [Releases](../../releases) and open it on the
 phone (allow "install unknown apps" for your browser or file manager when asked).
 MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
 
@@ -32,12 +32,14 @@ MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
   one, and the end screen says **YOU WIN!** turned to face whoever won.
 - **CPU vs CPU** — the third mode on the menu hands both paddles to the computer and
   simply lets the match play. Nothing to touch: any tap returns to the menu, which the
-  opening seconds say on screen. It is the same opponent on both ends at the level you
-  picked, so the demo shows the difficulty ladder rather than a fixed exhibition — with
-  one exception, because two IMPOSSIBLE paddles are faster than the ball *and* read it
-  perfectly, and their match never reaches a point (measured: 68 rallies, no score). The
-  demo therefore caps both sides at HARD. Watching it is also the cheapest way to see
-  what a level actually does before you play it.
+  opening seconds say on screen. Both paddles play at the level selected on the menu, so
+  the demo shows the difficulty ladder rather than a fixed exhibition. At **IMPOSSIBLE**
+  that means a dead heat: the level is defined as never erring, and a paddle that reads
+  the ball perfectly while moving 5% faster than it returns every shot — measured, 143
+  returns in three minutes without a point. Pick EASY, NORMAL or HARD to watch a match
+  that finishes; IMPOSSIBLE is there to see what flawless looks like, and it looks like
+  a rally that never ends. Watching the demo is also the cheapest way to see what a level
+  does before you play it.
 - **Control** — touch anywhere in your half and your paddle jumps to your finger, then
   follows it. It is not steered towards your finger with any easing: the finger *is*
   the paddle, because lag is what makes a touch Pong feel broken.

@@ -587,19 +587,10 @@ public class GameView extends View implements Choreographer.FrameCallback {
      * but it moves at a fraction of the ball's speed. That ceiling is what makes it
      * beatable: it follows a slow rally perfectly and a fast one only from close by.
      */
-    /**
-     * The level the computer actually plays at. Demo caps it: at IMPOSSIBLE the paddle
-     * is faster than the ball and reads it perfectly, so two clones of it return every
-     * shot and a demo match would never reach a point. Measured: 68 rallies, no score.
-     */
-    private int aiLevel() {
-        return mode == MODE_DEMO ? Math.min(difficulty, HARD) : difficulty;
-    }
-
     private void stepComputer(float dt, boolean right) {
         long now = System.currentTimeMillis();
         long lastThink = right ? lastAiThinkRight : lastAiThink;
-        if (now - lastThink >= REACTION_MS[aiLevel()]) {
+        if (now - lastThink >= REACTION_MS[difficulty]) {
             if (right) {
                 lastAiThinkRight = now;
                 aiTargetYRight = aimTarget(true);
@@ -610,7 +601,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
         }
 
         float target = right ? aiTargetYRight : aiTargetY;
-        float maxStep = ballSpeed * SPEED_FACTOR[aiLevel()] * dt;
+        float maxStep = ballSpeed * SPEED_FACTOR[difficulty] * dt;
         float diff = target - (right ? rightY : leftY);
         if (Math.abs(diff) > maxStep) {
             if (right) rightY += Math.signum(diff) * maxStep;
@@ -635,13 +626,13 @@ public class GameView extends View implements Choreographer.FrameCallback {
         if (!incoming) {
             // The two beginner levels wander back toward the middle between shots
             // instead of holding a guard position; that is what makes them beatable.
-            return aiLevel() <= NORMAL ? h / 2f : (right ? rightY : leftY);
+            return difficulty <= NORMAL ? h / 2f : (right ? rightY : leftY);
         }
 
         float face = right ? rightPaddleX - ballR : leftPaddleX + paddleW + ballR;
         // EASY never reads spin; NORMAL and HARD read it once the ball is past the net,
         // which is roughly when a person would have seen the bend develop.
-        int level = aiLevel();
+        int level = difficulty;
         boolean readsSpin = level == IMPOSSIBLE
                 || (level >= NORMAL && ballX > w * 0.5f);
 
