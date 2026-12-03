@@ -8,7 +8,7 @@ of the screen each, sitting at opposite ends.
 ![Gameplay](docs/gameplay.png)
 ![CPU vs CPU](docs/demo.png)
 
-**Install:** download `Pong-1.8.apk` from [Releases](../../releases) and open it on the
+**Install:** download `Pong-1.9.apk` from [Releases](../../releases) and open it on the
 phone (allow "install unknown apps" for your browser or file manager when asked).
 MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
 
@@ -25,21 +25,26 @@ MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
   works out the spin once the ball is past the net, so a curveball stops being a free
   point. HARD is a different opponent: quicker, more accurate, and it reads spin the
   whole way. IMPOSSIBLE never errs and returns the ball into the half of the court your
-  paddle is not standing in. There is no rubber-banding: a level is a consistent
-  opponent.
+  paddle is not standing in. Every level attacks to some degree: the computer meets the
+  ball towards the *edge* of its paddle rather than the middle — 30% of the half-length
+  at EASY, 92% at IMPOSSIBLE — because the angle out of an edge hit runs to 61 degrees
+  while a centre hit comes back flat. There is no rubber-banding: a level is a
+  consistent opponent.
 - **2 PLAYERS** — the two of you sit at opposite ends of the phone. The half of the
   screen nearest you is yours: the near end takes the mint paddle, the far end the amber
   one, and the end screen says **YOU WIN!** turned to face whoever won.
 - **CPU vs CPU** — the third mode on the menu hands both paddles to the computer and
   simply lets the match play. Nothing to touch: any tap returns to the menu, which the
   opening seconds say on screen. Both paddles play at the level selected on the menu, so
-  the demo shows the difficulty ladder rather than a fixed exhibition. At **IMPOSSIBLE**
+  the demo shows the difficulty ladder rather than a fixed exhibition, and it switches
+  curveball on by itself — a showcase without spin is the boring case. At **IMPOSSIBLE**
   that means a dead heat: the level is defined as never erring, and a paddle that reads
-  the ball perfectly while moving 5% faster than it returns every shot — measured, 143
-  returns in three minutes without a point. Pick EASY, NORMAL or HARD to watch a match
-  that finishes; IMPOSSIBLE is there to see what flawless looks like, and it looks like
-  a rally that never ends. Watching the demo is also the cheapest way to see what a level
-  does before you play it.
+  the ball perfectly while moving 1% faster than it returns every shot — measured, 61
+  returns in two minutes with the spin pinned at the 1.8 rad/s ceiling and not one point.
+  Pick HARD to watch a match that finishes (a point roughly every twenty seconds);
+  IMPOSSIBLE is there to see what flawless looks like, and it looks like a rally that
+  never ends. Watching the demo is also the cheapest way to see what a level does before
+  you play it.
 - **Control** — touch anywhere in your half and your paddle jumps to your finger, then
   follows it. It is not steered towards your finger with any easing: the finger *is*
   the paddle, because lag is what makes a touch Pong feel broken.
@@ -47,6 +52,11 @@ MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
   stays yours; the other player's thumb can never steal it.
 - **Rally** — where the ball lands along your paddle sets the angle (edge = steep,
   centre = flat) and every hit adds speed, so a long rally becomes a race.
+- **The computer plays the ball, not just returns it.** It stands a fraction of a paddle
+  behind the contact point and waits, then swings through the ball at the last moment.
+  That swing is the same swipe a hand makes, and it is the entire input to the spin: a
+  paddle that arrives early and waits dead still returns a flat ball every time, which
+  is what used to make the rallies look like a metronome.
 - **Curveball (optional)** — a toggle on the menu before you start. On, the ball takes
   spin from how the paddle was travelling: swipe down as you hit and the ball bends
   down, swipe up and it bends up. Spin shows as two pips orbiting inside the ball, and
@@ -74,8 +84,10 @@ MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
 - **Frame-rate independent physics.** `dt` comes from Choreographer and is capped at
   50 ms so a stall cannot teleport the ball; speeds are in pixels per second.
 - **The computer predicts, it does not cheat.** It aims at where the ball will cross its
-  face, but its maximum speed is 72% of the ball's. It follows a slow rally perfectly and
-  can only catch a fast one from close by — which is what makes it beatable.
+  face, but it moves at a fraction of the ball's speed: 45% at EASY and NORMAL, 60% at
+  HARD, 101% at IMPOSSIBLE. It follows a slow rally perfectly and can only catch a fast
+  one from close by — which is what makes it beatable at the levels you can beat, and
+  what makes it a wall at the one you cannot.
 - **Safe areas are respected.** Paddles sit inside the display cutout insets, so a
   notched phone does not clip them.
 - **Portrait and immersive** by manifest and by request, screen kept awake, system bars

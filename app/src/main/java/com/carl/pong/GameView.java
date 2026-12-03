@@ -71,7 +71,11 @@ public class GameView extends View implements Choreographer.FrameCallback {
     // NORMAL aims more precisely than EASY while keeping EASY's reaction time and speed;
     // its only other edge is reading spin once the ball is past the net.
     private static final float[] AIM_SIGMA = {0.100f, 0.050f, 0.050f, 0f};    // x view height
-    private static final float[] SPEED_FACTOR = {0.45f, 0.45f, 0.60f, 1.05f}; // x ball speed
+    private static final float[] SPEED_FACTOR = {0.45f, 0.45f, 0.60f, 1.01f}; // x ball speed
+    /* How far off-centre each level meets the ball, as a fraction of the paddle's half
+       length. A centre hit returns flat and safe; the corner is what puts an angle on the
+       ball, and the angle is what the opponent has to run down. */
+    private static final float[] ATTACK_OFFSET = {0.30f, 0.55f, 0.78f, 0.92f};
     private static final String[] LEVEL_NAMES = {"EASY", "NORMAL", "HARD", "IMPOSSIBLE"};
 
     private static final int INK = 0xFF0B0F14;
@@ -342,6 +346,14 @@ public class GameView extends View implements Choreographer.FrameCallback {
         serve((Math.random() < 0.5) ? -1 : 1);
         autoPlay = BuildConfig.DEBUG && new File(
                 getContext().getExternalFilesDir(null), "autoplay.req").exists();
+        if (mode == MODE_DEMO && !curveEnabled) {
+            // The demo is a showcase, and the showcase is the curve. Making it visible
+            // keeps the menu's own pill honest rather than hiding a switch from the user.
+            curveEnabled = true;
+            prefs.edit().putBoolean("curve", true).apply();
+            log("PONG_DEMO curve=on");
+        }
+
         // The exit hint is a caption, not furniture: it is only useful in the first
         // seconds, and after that it would sit on top of the paddles for the whole match.
         demoHintUntil = mode == MODE_DEMO ? System.currentTimeMillis() + 4500L : 0L;
@@ -587,6 +599,14 @@ public class GameView extends View implements Choreographer.FrameCallback {
      * but it moves at a fraction of the ball's speed. That ceiling is what makes it
      * beatable: it follows a slow rally perfectly and a fast one only from close by.
      */
+    /** Seconds until the ball reaches the face this paddle defends; negative if it won't. */
+    private float timeToContact(boolean right) {
+        boolean incoming = right ? ballVX > 0 : ballVX < 0;
+        if (!incoming) return -1f;
+        float face = right ? rightPaddleX - ballR : leftPaddleX + paddleW + ballR;
+        return Math.abs(face - ballX) / Math.max(1f, Math.abs(ballVX));
+    }
+
     private void stepComputer(float dt, boolean right) {
         long now = System.currentTimeMillis();
         long lastThink = right ? lastAiThinkRight : lastAiThink;
@@ -601,7 +621,27 @@ public class GameView extends View implements Choreographer.FrameCallback {
         }
 
         float target = right ? aiTargetYRight : aiTargetY;
-        float maxStep = ballSpeed * SPEED_FACTOR[difficulty] * dt;
+        float speed = ballSpeed * SPEED_FACTOR[difficulty];
+
+        // A hand does not sit beside the ball and then nudge it: it waits, then swings
+        // through. Parking a fraction of a paddle behind the contact point and releasing
+        // at the last moment is what puts velocity on the paddle as the ball arrives, and
+        // velocity at contact is the whole input to the spin. Without it the computer
+        // meets every ball dead still and the ball never curves.
+        if (curveEnabled && difficulty >= NORMAL) {
+            float t = timeToContact(right);
+            if (t > 0f) {
+                float opponent = right ? leftY : rightY;
+                float attackSign = opponent < h / 2f ? 1f : -1f;   // same side aimTarget picks
+                float wind = paddleH * 0.45f * attackSign;
+                float strikeTime = Math.abs(wind) / Math.max(1f, speed);
+                if (t > strikeTime * 1.15f) {
+                    target = target - wind;      // stand back: the swing is not due yet
+                }
+            }
+        }
+
+        float maxStep = speed * dt;
         float diff = target - (right ? rightY : leftY);
         if (Math.abs(diff) > maxStep) {
             if (right) rightY += Math.signum(diff) * maxStep;
@@ -652,11 +692,13 @@ public class GameView extends View implements Choreographer.FrameCallback {
             intercept += (float) rng.nextGaussian() * sigma;
         }
 
-        // Impossible does not merely survive the rally: it picks the half of the court
-        // the player's paddle is not standing in, by meeting the ball off-centre.
-        if (level == IMPOSSIBLE) {
+        // Attack: meet the ball near the edge of the paddle, on the half of the court
+        // the opponent has left. The angle out of an edge hit is up to 61 degrees, so
+        // the return is a shot to be run down rather than a rally ball down the middle.
+        float attack = ATTACK_OFFSET[level];
+        if (attack > 0f) {
             float opponent = right ? leftY : rightY;
-            float offset = opponent < h / 2f ? 0.8f : -0.8f;
+            float offset = opponent < h / 2f ? attack : -attack;
             intercept -= offset * paddleH / 2f;
         }
         return Math.max(wallTop + paddleH / 2f,
