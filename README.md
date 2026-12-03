@@ -7,8 +7,9 @@ of the screen each, sitting at opposite ends.
 ![Menu](docs/menu.png)
 ![Gameplay](docs/gameplay.png)
 ![CPU vs CPU](docs/demo.png)
+![An item on the field](docs/items.png)
 
-**Install:** download `Pong-2.0.apk` from [Releases](../../releases) and open it on the
+**Install:** download `Pong-3.0.apk` from [Releases](../../releases) and open it on the
 phone (allow "install unknown apps" for your browser or file manager when asked).
 MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
 
@@ -53,6 +54,12 @@ MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
   stays yours; the other player's thumb can never steal it.
 - **Rally** — where the ball lands along your paddle sets the angle (edge = steep,
   centre = flat) and every hit adds speed, so a long rally becomes a race.
+- **The items are the answer to an unwinnable level.** Two IMPOSSIBLE paddles are exact
+  and equal, so the rally between them never ended — 102 returns, no point. Items are the
+  only thing in the game that breaks that symmetry: a frozen or poisoned paddle misses
+  shots its plans say it should reach. Measured, IMPOSSIBLE now plays 3-1 in two and a
+  half minutes. The computer also looks for items when it chooses a shot, because the
+  effect lands on the other side of the court.
 - **The computer plays the ball, not just returns it.** It stands a fraction of a paddle
   behind the contact point and waits, then swings through the ball at the last moment.
   That swing is the same swipe a hand makes, and it is the entire input to the spin: a
@@ -66,6 +73,19 @@ MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
   hold. A shot that would stall its own curve is planned as the straight ball it becomes,
   which is why the computer takes the ball near the middle when it wants a hook and near
   the edge when it wants an angle — the two cannot be had at once.
+- **Items** — one is on the field at a time, at a random place and of a random kind. The
+  ball picks the effect up by passing over it, and the effect lands on the hand that
+  touches the ball next — which is the other player, so an item is a weapon rather than a
+  gift, and both paddles are trying to route the ball through it. An item that is left
+  unplayed for seven seconds moves somewhere else rather than becoming furniture.
+  - **Frozen** — the hand that touches the ball moves at 15% of its speed for three
+    seconds. It keeps its plans and loses its legs.
+  - **Poison** — the hand that touches the ball aims badly for three seconds: the
+    computer's misjudgement grows several times over, and a human's paddle shakes, which
+    is what reduced accuracy means when the aim is a finger rather than a number.
+  - **Turbo** — the ball runs 35% faster at once, and the ceiling rises with it. Without
+    raising the ceiling the next paddle hit would clamp the ball straight back to the
+    normal maximum and the item would do nothing.
 - **Curveball (optional)** — a toggle on the menu before you start. On, the ball takes
   spin from how the paddle was travelling: swipe down as you hit and the ball bends
   down, swipe up and it bends up. Spin shows as two pips orbiting inside the ball, and

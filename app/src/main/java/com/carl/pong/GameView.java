@@ -155,6 +155,28 @@ public class GameView extends View implements Choreographer.FrameCallback {
     private final float[] plannedBend = new float[2];
     private final float[] plannedContact = new float[2];
     private long lastPlanLog;
+
+    /* Items. One is on the field at a time. The ball picks an effect up by passing over
+       it, and the effect lands on whoever touches the ball next — which is the other
+       player, so an item is a weapon rather than a gift. */
+    private static final int ITEM_FROZEN = 0, ITEM_POISON = 1, ITEM_TURBO = 2;
+    private static final String[] ITEM_NAMES = {"frozen", "poison", "turbo"};
+    private static final int[] ITEM_COLOURS = {0xFF7FD4FF, 0xFFC08CFF, 0xFFFF9A5E};
+    private static final long EFFECT_MS = 3000L;
+    private static final float FROZEN_PACE = 0.15f;      // x paddle speed while frozen
+    private static final float POISON_WOBBLE = 0.050f;   // x court height, human hands
+    private static final float POISON_SIGMA = 3.5f;      // x aim error, computer hands
+    private static final float ITEM_RADIUS = 0.055f;     // x court height
+
+    private int itemType = -1;
+    private float itemX, itemY, itemR;
+    private long itemRespawnAt;
+    private long itemExpiresAt;
+    private boolean ballCarriesFreeze, ballCarriesPoison, ballTurbo;
+    private float speedCap;              // raised by turbo for the rest of the rally
+    private final long[] frozenUntil = new long[2];      // 0 = left, 1 = right
+    private final long[] poisonedUntil = new long[2];
+    private float humanTargetLeft, humanTargetRight;
     private long lastAiThinkRight;
 
     private int scoreLeft, scoreRight;
@@ -347,6 +369,8 @@ public class GameView extends View implements Choreographer.FrameCallback {
 
     private void startMatch(int newMode) {
         mode = newMode;
+        humanTargetLeft = leftY;
+        humanTargetRight = rightY;
         scoreLeft = 0;
         scoreRight = 0;
         resetBallToCentre();
@@ -384,6 +408,13 @@ public class GameView extends View implements Choreographer.FrameCallback {
         trailCount = 0;
         spin = 0f;
         spinPhase = 0f;
+        ballCarriesFreeze = false;
+        ballCarriesPoison = false;
+        ballTurbo = false;
+        speedCap = maxSpeed;
+        frozenUntil[0] = frozenUntil[1] = 0L;
+        poisonedUntil[0] = poisonedUntil[1] = 0L;
+        spawnItem();
         serveTimer = 0.9f;
         state = SERVE;
     }
@@ -408,7 +439,43 @@ public class GameView extends View implements Choreographer.FrameCallback {
 
     /* ------------------------------------------------------------------ update */
 
+    /** The finger is the paddle — unless a frozen paddle can only crawl after it. */
+    private void applyHumanControl(float dt) {
+        if (mode == MODE_TWO) {
+            leftY = humanPaddleY(leftY, humanTargetLeft, dt, 0);
+            rightY = humanPaddleY(rightY, humanTargetRight, dt, 1);
+        } else if (mode == MODE_VS_CPU) {
+            rightY = humanPaddleY(rightY, humanTargetRight, dt, 1);
+        }
+    }
+
+    private float humanPaddleY(float y, float target, float dt, int side) {
+        float next = target;
+        if (effectActive(frozenUntil, side)) {
+            float pace = h * FROZEN_PACE;
+            float diff = target - y;
+            float step = pace * dt;
+            next = Math.abs(diff) <= step ? target : y + Math.signum(diff) * step;
+        }
+        if (effectActive(poisonedUntil, side)) {
+            // Poisoned hands: a shake the player has to fight. That is what reduced
+            // accuracy means when the aim is a finger rather than a number.
+            next += (float) Math.sin(System.currentTimeMillis() / 38.0) * h * POISON_WOBBLE;
+        }
+        return next;
+    }
+
+    private static boolean effectActive(long[] until, int side) {
+        return System.currentTimeMillis() < until[side];
+    }
+
     private void update(float dt) {
+        applyHumanControl(dt);
+        if (state == PLAY && itemType >= 0 && System.currentTimeMillis() > itemExpiresAt) {
+            spawnItem();                    // relocate rather than sit in a dead corner
+        } else if (itemType < 0 && state == PLAY && System.currentTimeMillis() > itemRespawnAt) {
+            spawnItem();                    // the field never stays empty for long
+        }
         if (state == SERVE) {
             serveTimer -= dt;
             if (serveTimer <= 0) launchBall();
@@ -437,8 +504,8 @@ public class GameView extends View implements Choreographer.FrameCallback {
         boolean driveRight = mode == MODE_VS_CPU;
         boolean incoming = driveRight ? ballVX > 0 : ballVX < 0;
         if (!incoming) {
-            if (driveRight) rightY = clampY(rightY + (h / 2f - rightY) * 0.06f);
-            else leftY = clampY(leftY + (h / 2f - leftY) * 0.06f);
+            if (driveRight) humanTargetRight = clampY(rightY + (h / 2f - rightY) * 0.06f);
+            else humanTargetLeft = clampY(leftY + (h / 2f - leftY) * 0.06f);
             return;
         }
         float face = driveRight ? rightPaddleX - ballR : leftPaddleX + paddleW + ballR;
@@ -447,8 +514,10 @@ public class GameView extends View implements Choreographer.FrameCallback {
         float intercept = foldIntoCourt(ballY + ballVY * time);
         float swing = (float) Math.sin(System.currentTimeMillis() / 900.0) * 0.7f;
         float target = clampY(intercept - swing * paddleH / 2f);
-        if (driveRight) rightY = target;
-        else leftY = target;
+        // Drive the same target a finger would, so the freeze rules apply to the stand-in
+        // player the way they apply to a human.
+        if (driveRight) humanTargetRight = target;
+        else humanTargetLeft = target;
     }
 
     /** Paddle speed per frame, smoothed: one finger jump must not read as a wild swing. */
@@ -523,6 +592,11 @@ public class GameView extends View implements Choreographer.FrameCallback {
             log("PONG_SFX wall");
         }
 
+        // Items are swept, not point-tested: a turbo ball covers more than an item's
+        // diameter in one frame, and an item that can be missed by going too fast is a
+        // lottery rather than a target.
+        if (ballCrossedItem(prevX, prevY, ballX, ballY)) takeItem();
+
         // Left paddle: the instant the ball's left edge crosses the paddle face.
         float leftFace = leftPaddleX + paddleW;
         if (ballVX < 0 && prevX - ballR >= leftFace && ballX - ballR <= leftFace) {
@@ -573,7 +647,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
         float offset = (yAt - centre) / (paddleH / 2f);
         offset = Math.max(-1f, Math.min(1f, offset));
 
-        ballSpeed = Math.min(maxSpeed, ballSpeed * 1.055f);
+        ballSpeed = Math.min(speedCap, ballSpeed * 1.055f);
         float angle = offset * (float) (Math.PI * 0.34);   // up to ±61°
         float dir = leftSide ? 1f : -1f;
 
@@ -596,6 +670,20 @@ public class GameView extends View implements Choreographer.FrameCallback {
             spin = 0f;
         }
 
+        // The item's effect lands on the hand that touches the ball, which is the
+        // opponent of the player whose shot collected it.
+        int side = leftSide ? 0 : 1;
+        if (ballCarriesFreeze) {
+            frozenUntil[side] = System.currentTimeMillis() + EFFECT_MS;
+            ballCarriesFreeze = false;
+            log("PONG_FROZEN side=" + (leftSide ? "left" : "right"));
+        }
+        if (ballCarriesPoison) {
+            poisonedUntil[side] = System.currentTimeMillis() + EFFECT_MS;
+            ballCarriesPoison = false;
+            log("PONG_POISON side=" + (leftSide ? "left" : "right"));
+        }
+
         sounds.paddle(ballSpeed, maxSpeed);
         log(String.format(Locale.US, "PONG_HIT side=%s speed=%.0f offset=%.2f PONG_SFX paddle",
                 leftSide ? "left" : "right", ballSpeed, offset));
@@ -606,6 +694,71 @@ public class GameView extends View implements Choreographer.FrameCallback {
      * but it moves at a fraction of the ball's speed. That ceiling is what makes it
      * beatable: it follows a slow rally perfectly and a fast one only from close by.
      */
+    /**
+     * Drops one item somewhere in the middle of the court, clear of the walls and of the
+     * centre line, where every rally starts. Random type, random place: a fixed spawn
+     * would make the same shot good every time.
+     */
+    private void spawnItem() {
+        itemType = rng.nextInt(3);
+        itemR = h * ITEM_RADIUS;
+        float xMin = w * 0.16f;
+        float xMax = w * 0.84f;
+        float yMin = wallTop + itemR * 1.7f;
+        float yMax = wallBottom - itemR * 1.7f;
+        for (int attempt = 0; attempt < 32; attempt++) {
+            itemX = xMin + rng.nextFloat() * (xMax - xMin);
+            itemY = yMin + rng.nextFloat() * (yMax - yMin);
+            if (Math.abs(itemX - w / 2f) > itemR * 2.2f) break;   // not sitting on the net
+        }
+        // An item nobody can reach is furniture: it moves on after a while.
+        itemExpiresAt = System.currentTimeMillis() + 7000L;
+    }
+
+    /** True when the segment the ball travelled this frame passed over the item. */
+    private boolean ballCrossedItem(float x0, float y0, float x1, float y1) {
+        if (itemType < 0) return false;
+        float dx = x1 - x0;
+        float dy = y1 - y0;
+        float len2 = dx * dx + dy * dy;
+        float t = len2 <= 0f ? 0f : ((itemX - x0) * dx + (itemY - y0) * dy) / len2;
+        t = Math.max(0f, Math.min(1f, t));
+        float cx = x0 + dx * t - itemX;
+        float cy = y0 + dy * t - itemY;
+        float reach = itemR + ballR;
+        return cx * cx + cy * cy <= reach * reach;
+    }
+
+    /**
+     * The ball ran over an item. Frozen and poison stay on the ball until someone touches
+     * it; turbo is the ball itself, and applies at once.
+     */
+    private void takeItem() {
+        int type = itemType;
+        itemType = -1;
+        itemRespawnAt = System.currentTimeMillis() + 700L;
+        switch (type) {
+            case ITEM_FROZEN:
+                ballCarriesFreeze = true;
+                break;
+            case ITEM_POISON:
+                ballCarriesPoison = true;
+                break;
+            case ITEM_TURBO:
+                // The ceiling has to move with it: every paddle hit clamps the ball back
+                // to the normal maximum, so a turbo that only raised the speed would be
+                // erased by the next return.
+                speedCap = maxSpeed * 1.35f;
+                ballSpeed = Math.min(speedCap, ballSpeed * 1.35f);
+                ballTurbo = true;
+                break;
+            default:
+                break;
+        }
+        sounds.wall();
+        log("PONG_ITEM type=" + ITEM_NAMES[type] + " by=" + (ballVX > 0 ? "left" : "right"));
+    }
+
     /**
      * Picks the shot the computer will play. Each candidate fixes a contact offset and a
      * swing direction; both are flown to the far face with the ball's own physics —
@@ -651,7 +804,10 @@ public class GameView extends View implements Choreographer.FrameCallback {
                 // exhibition the shot worth watching is the shot worth playing, and the
                 // demo has no score to protect.
                 float style = mode == MODE_DEMO ? 400f : 20f;
-                float score = margin + Math.abs(bend) * style;
+                // Running the ball over an item is worth a detour: the effect lands on
+                // the other paddle, and a frozen or poisoned opponent is a point.
+                float itemBonus = shot[2] > 0.5f ? 260f : 0f;
+                float score = margin + Math.abs(bend) * style + itemBonus;
                 if (score > bestScore) {
                     bestScore = score;
                     bestContact = contact;
@@ -706,6 +862,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
         float s = bend * (leftSide ? 1f : -1f);
         float face = leftSide ? rightPaddleX - ballR : leftPaddleX + paddleW + ballR;
         float step = 1f / 60f;
+        boolean crossedItem = false;
 
         for (int i = 0; i < 240; i++) {
             float ang = s * step;
@@ -721,6 +878,8 @@ public class GameView extends View implements Choreographer.FrameCallback {
             }
             s *= (float) Math.exp(-SPIN_DECAY * step);
 
+            float fromX = x;
+            float fromY = y;
             x += vx * step;
             y += vy * step;
             if (y - ballR < wallTop) {
@@ -730,8 +889,9 @@ public class GameView extends View implements Choreographer.FrameCallback {
                 y = wallBottom - ballR;
                 vy = -Math.abs(vy);
             }
+            if (!crossedItem && ballCrossedItem(fromX, fromY, x, y)) crossedItem = true;
             if (leftSide ? x >= face : x <= face) {
-                return new float[]{y, (i + 1) * step};
+                return new float[]{y, (i + 1) * step, crossedItem ? 1f : 0f};
             }
         }
         return null;
@@ -760,6 +920,8 @@ public class GameView extends View implements Choreographer.FrameCallback {
 
         float target = right ? aiTargetYRight : aiTargetY;
         float speed = ballSpeed * SPEED_FACTOR[difficulty];
+        // A frozen paddle keeps its plans and loses its legs.
+        if (effectActive(frozenUntil, right ? 1 : 0)) speed *= FROZEN_PACE;
 
         // A hand does not sit beside the ball and then nudge it: it waits, then swings
         // through. Parking a fraction of a paddle behind the contact point and releasing
@@ -828,6 +990,9 @@ public class GameView extends View implements Choreographer.FrameCallback {
         // Misjudgement, worse the faster the ball is travelling.
         float sigma = AIM_SIGMA[level] * h
                 * Math.min(2f, ballSpeed / Math.max(1f, baseSpeed));
+        // Poisoned hands: the same shot, aimed badly. EASY already misjudges; poison
+        // multiplies whatever it has rather than replacing it.
+        if (effectActive(poisonedUntil, right ? 1 : 0)) sigma = sigma * POISON_SIGMA + h * 0.12f;
         if (sigma > 0f) {
             intercept += (float) rng.nextGaussian() * sigma;
         }
@@ -969,16 +1134,16 @@ public class GameView extends View implements Choreographer.FrameCallback {
                 if (mode == MODE_TWO) {
                     if (courtX(x, y) < w / 2f) {
                         leftPointer = id;
-                        leftY = clampY(courtY(x, y));
+                        humanTargetLeft = clampY(courtY(x, y));
                     } else {
                         rightPointer = id;
-                        rightY = clampY(courtY(x, y));
+                        humanTargetRight = clampY(courtY(x, y));
                     }
                 } else {
                     // The human holds the right-hand paddle, so any touch moves it: with
                     // only one player there is nothing else on screen to touch.
                     rightPointer = id;
-                    rightY = clampY(courtY(x, y));
+                    humanTargetRight = clampY(courtY(x, y));
                 }
                 return true;
             }
@@ -986,9 +1151,9 @@ public class GameView extends View implements Choreographer.FrameCallback {
             case MotionEvent.ACTION_MOVE: {
                 for (int i = 0; i < e.getPointerCount(); i++) {
                     int id = e.getPointerId(i);
-                    float cy = courtY(e.getX(i), e.getY(i));
-                    if (id == leftPointer) leftY = clampY(cy);
-                    else if (id == rightPointer) rightY = clampY(cy);
+                    float cy = clampY(courtY(e.getX(i), e.getY(i)));
+                    if (id == leftPointer) humanTargetLeft = cy;
+                    else if (id == rightPointer) humanTargetRight = cy;
                 }
                 return true;
             }
@@ -1144,6 +1309,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
         beginCourt(canvas);
         drawBackdrop(canvas, w, h);
         drawCourt(canvas);
+        if (state == PLAY || state == SERVE) drawItems(canvas);
         drawPaddles(canvas);
         if (state == PLAY || state == SERVE || state == PAUSED) drawBall(canvas);
         endCourt(canvas);
@@ -1257,6 +1423,64 @@ public class GameView extends View implements Choreographer.FrameCallback {
     private void drawPaddles(Canvas canvas) {
         drawPaddle(canvas, leftPaddleX, leftY, AMBER);
         drawPaddle(canvas, rightPaddleX, rightY, MINT);
+        // A frozen paddle wears the ice, so the reason it will not keep up is on screen.
+        if (effectActive(frozenUntil, 0)) drawFrost(canvas, leftPaddleX, leftY);
+        if (effectActive(frozenUntil, 1)) drawFrost(canvas, rightPaddleX, rightY);
+    }
+
+    private void drawFrost(Canvas canvas, float x, float y) {
+        paint.setColor(0x7728A8FF);
+        rect.set(x, y - paddleH / 2f, x + paddleW, y + paddleH / 2f);
+        canvas.drawRoundRect(rect, paddleW / 2f, paddleW / 2f, paint);
+    }
+
+    /**
+     * One item, drawn as a ring with a mark inside: a snowflake for frozen, three drops
+     * for poison, a chevron for turbo. Shape first, colour second — the colours are close
+     * enough at arm's length that only the mark tells them apart.
+     */
+    private void drawItems(Canvas canvas) {
+        if (itemType < 0) return;
+        int colour = ITEM_COLOURS[itemType];
+        float pulse = 0.5f + 0.5f * (float) Math.sin(System.currentTimeMillis() / 300.0);
+        for (int i = 3; i >= 1; i--) {
+            paint.setColor((colour & 0x00FFFFFF) | (0x10 * i << 24));
+            canvas.drawCircle(itemX, itemY, itemR + i * 3f * density, paint);
+        }
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(2.2f * density);
+        paint.setColor(colour);
+        canvas.drawCircle(itemX, itemY, itemR * (0.92f + 0.08f * pulse), paint);
+
+        float g = itemR * 0.45f;
+        paint.setStrokeWidth(2.0f * density);
+        switch (itemType) {
+            case ITEM_FROZEN:
+                paint.setStyle(Paint.Style.FILL);
+                canvas.drawCircle(itemX, itemY, g * 0.30f, paint);
+                paint.setStyle(Paint.Style.STROKE);
+                canvas.drawLine(itemX - g, itemY, itemX + g, itemY, paint);
+                canvas.drawLine(itemX, itemY - g, itemX, itemY + g, paint);
+                canvas.drawLine(itemX - g * 0.7f, itemY - g * 0.7f,
+                        itemX + g * 0.7f, itemY + g * 0.7f, paint);
+                canvas.drawLine(itemX - g * 0.7f, itemY + g * 0.7f,
+                        itemX + g * 0.7f, itemY - g * 0.7f, paint);
+                break;
+            case ITEM_POISON:
+                paint.setStyle(Paint.Style.FILL);
+                for (int i = -1; i <= 1; i++) {
+                    canvas.drawCircle(itemX + i * g * 0.55f, itemY, g * 0.22f, paint);
+                }
+                break;
+            default:
+                float d = ballVX >= 0 ? 1f : -1f;
+                canvas.drawLine(itemX - d * g * 0.5f, itemY - g * 0.6f,
+                        itemX + d * g * 0.5f, itemY, paint);
+                canvas.drawLine(itemX + d * g * 0.5f, itemY,
+                        itemX - d * g * 0.5f, itemY + g * 0.6f, paint);
+                break;
+        }
+        paint.setStyle(Paint.Style.FILL);
     }
 
     private void drawPaddle(Canvas canvas, float x, float y, int colour) {
@@ -1281,13 +1505,17 @@ public class GameView extends View implements Choreographer.FrameCallback {
         // A spinning ball keeps a longer streak, because an arc only reads as an arc
         // when there is enough of it on screen to see the bend.
         int shown = Math.min(trailCount, Math.abs(spin) > 0.05f ? trailX.length : 22);
+        // The ball wears what it is carrying, so the effect is readable before it lands.
+        int ballColour = ballCarriesFreeze ? 0xFFAFE4FF
+                : ballCarriesPoison ? 0xFFD8B4FF
+                : ballTurbo ? 0xFFFFB27A : PAPER;
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeCap(Paint.Cap.ROUND);
         for (int i = 1; i < shown; i++) {
             int a = (trailHead - shown + i - 1 + trailX.length * 2) % trailX.length;
             int b = (trailHead - shown + i + trailX.length * 2) % trailX.length;
             float age = (float) i / shown;
-            paint.setColor((((int) (0x66 * age)) << 24) | 0x00F4F7FA);
+            paint.setColor((((int) (0x66 * age)) << 24) | (ballColour & 0x00FFFFFF));
             paint.setStrokeWidth(ballR * (0.12f + 0.80f * age));
             canvas.drawLine(trailX[a], trailY[a], trailX[b], trailY[b], paint);
         }
@@ -1298,7 +1526,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
         canvas.drawCircle(ballX, ballY, ballR * 1.7f, paint);
         paint.setShader(null);
 
-        paint.setColor(PAPER);
+        paint.setColor(ballColour);
         canvas.drawCircle(ballX, ballY, ballR, paint);
 
         // Two dark pips orbit the ball while it carries spin: the only cue for why the
