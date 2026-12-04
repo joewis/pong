@@ -185,6 +185,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
     private static final float TURBO_FACTOR = 1.35f;      // one item
     private static final float TURBO_MAX = 2.2f;         // a ceiling nobody reaches by accident
     private static final float TURBO_DECAY_S = 1.6f;      // time constant of the fade
+    private static final float CONTACT_JITTER = (float) Math.toRadians(1.2);
     /* The pace the rally has reached, without items. Paddle speed is a fraction of THIS,
        never of the ball's actual speed: a paddle that scales with the ball keeps its
        ratio through a turbo, which is exactly what made turbo do nothing. */
@@ -759,7 +760,13 @@ public class GameView extends View implements Choreographer.FrameCallback {
 
         rallySpeed = Math.min(maxSpeed, rallySpeed * 1.055f);
         ball.speed = Math.min(maxSpeed * TURBO_MAX, rallySpeed * ball.turbo);
-        float angle = offset * (float) (Math.PI * 0.34);   // up to ±61°
+        /* A rally between two equal paddles is deterministic, and a deterministic system
+           carrying two balls can settle into a cycle that repeats forever - the same two
+           shots, the same two returns, no point. A degree of noise on every contact is
+           enough to break the cycle, and is invisible as a change of play: 1.2 degrees
+           over a full court is about half a paddle's width. */
+        float angle = offset * (float) (Math.PI * 0.34)    // up to ±61°
+                + (rng.nextFloat() * 2f - 1f) * CONTACT_JITTER;
         float dir = leftSide ? 1f : -1f;
 
         ball.vx = dir * ball.speed * (float) Math.cos(angle);
@@ -796,8 +803,9 @@ public class GameView extends View implements Choreographer.FrameCallback {
         }
 
         sounds.paddle(ball.speed, maxSpeed);
-        log(String.format(Locale.US, "PONG_HIT side=%s speed=%.0f offset=%.2f PONG_SFX paddle",
-                leftSide ? "left" : "right", ball.speed, offset));
+        log(String.format(Locale.US,
+                "PONG_HIT side=%s speed=%.0f offset=%.2f angle=%.1f PONG_SFX paddle",
+                leftSide ? "left" : "right", ball.speed, offset, Math.toDegrees(angle)));
     }
 
     /** Nothing on the court for a while after an item leaves: an item is an event. */

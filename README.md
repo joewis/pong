@@ -10,7 +10,7 @@ of the screen each, sitting at opposite ends.
 ![An item on the field](docs/items.png)
 ![Two balls after a split](docs/split.png)
 
-**Install:** download `Pong-3.7.apk` from [Releases](../../releases) and open it on the
+**Install:** download `Pong-3.8.apk` from [Releases](../../releases) and open it on the
 phone (allow "install unknown apps" for your browser or file manager when asked).
 MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
 
@@ -53,6 +53,12 @@ MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
   the paddle, because lag is what makes a touch Pong feel broken.
 - **A pointer keeps its half.** If your drag wanders over the centre line your paddle
   stays yours; the other player's thumb can never steal it.
+- **Every contact carries a degree of noise.** A rally between two equal paddles is a
+  deterministic system, and a deterministic system can settle into a cycle: the same two
+  shots, the same two returns, no point — which is easiest to run into with two balls on
+  the court. Each hit now leaves up to 1.2° off the pure geometry, which is about half a
+  paddle's width over a full court: invisible as a change of play, enough that no two
+  contacts are alike.
 - **Rally** — where the ball lands along your paddle sets the angle (edge = steep,
   centre = flat) and every hit adds speed, so a long rally becomes a race.
 - **The items are the answer to an unwinnable level.** Two IMPOSSIBLE paddles are exact
