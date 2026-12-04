@@ -10,7 +10,7 @@ of the screen each, sitting at opposite ends.
 ![An item on the field](docs/items.png)
 ![Two balls after a split](docs/split.png)
 
-**Install:** download `Pong-3.6.apk` from [Releases](../../releases) and open it on the
+**Install:** download `Pong-3.7.apk` from [Releases](../../releases) and open it on the
 phone (allow "install unknown apps" for your browser or file manager when asked).
 MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
 
@@ -86,20 +86,22 @@ MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
   for.
   - **Frozen** — the paddle wears ice for as long as it lasts: a blue overlay, so the
     reason it cannot keep up is on screen rather than in the player's head.
-    The hand that touches the ball moves at 30% of its speed for 1.5
+    The hand that touches the ball moves at 30% of its speed for 1.8
     seconds. It keeps its plans and loses its legs. Deliberately short and shallow: the
     effect can land on top of a split or a turbo, and a long helpless window on a
     two-ball rally is a lost point rather than a handicap.
   - **Poison** — the paddle wears a violet that flickers, the same idea one colour along,
     and the tint has to be strong: a half-transparent violet over mint reads as pale blue,
     which is the frozen colour it must not be mistaken for. The hand aims badly for three
-    seconds: the
+    seconds — longer than freeze on purpose: freeze bites on the very next return, while
+    a worse aim is a rate of error and needs the time to cost anything: the
     computer's misjudgement grows several times over, and a human's paddle shakes, which
     is what reduced accuracy means when the aim is a finger rather than a number.
-  - **Turbo** — the ball runs 35% faster at once, and the ceiling rises with it. Without
-    raising the ceiling the next paddle hit would clamp the ball straight back to the
-    normal maximum. The paddles do not speed up with it: for the rest of the rally the
-    ball moves at 135% of the pace the hands are still playing at.
+  - **Turbo** — a shove, not a new top speed. The ball jumps to 135% of the rally pace
+    and bleeds back to it with a time constant of 1.6 seconds; measured, the hits after a
+    pickup read 1.27, 1.13, 1.08, 1.03, 1.02, 1.00. The paddles never speed up with it.
+    A second turbo picked up while the first is still fading multiplies: 1.35, then 1.80,
+    then the 2.2 ceiling. That is what makes chasing two items in a row worth doing.
   - **Split** — the ball becomes two for the rest of the rally, thrown twelve degrees
     apart. Each is a ball in its own right: its own speed, spin, trail and carried
     effects. The point goes to whoever first lets *either* ball past them, so a split is
