@@ -123,6 +123,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
 
     private float baseSpeed, maxSpeed;
     private float serveTimer;
+    private int countdownShown;          // the beat already sounded
     private int serveDir = 1;
 
     private boolean curveEnabled;
@@ -166,6 +167,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
     private static final float FROZEN_PACE = 0.30f;      // x paddle speed while frozen
     private static final float POISON_WOBBLE = 0.050f;   // x court height, human hands
     private static final float POISON_SIGMA = 3.5f;      // x aim error, computer hands
+    private static final float COUNTDOWN_S = 3f;         // beats before a serve
     private static final float ITEM_RADIUS = 0.055f;     // x court height
     /* Items are events, not furniture. When one leaves the court the court stays empty
        for a while, so an item is worth crossing for when it appears. */
@@ -474,7 +476,8 @@ public class GameView extends View implements Choreographer.FrameCallback {
         poisonedUntil[0] = poisonedUntil[1] = 0L;
         itemType = -1;
         itemRespawnAt = System.currentTimeMillis() + quietPeriod();
-        serveTimer = 0.9f;
+        serveTimer = COUNTDOWN_S;
+        countdownShown = 0;
         state = SERVE;
     }
 
@@ -539,6 +542,11 @@ public class GameView extends View implements Choreographer.FrameCallback {
             spawnItem();
         }
         if (state == SERVE) {
+            int beat = (int) Math.ceil(serveTimer);
+            if (beat >= 1 && beat <= 3 && beat != countdownShown) {
+                countdownShown = beat;
+                sounds.tick();
+            }
             serveTimer -= dt;
             if (serveTimer <= 0) launchBall();
             return;
@@ -699,14 +707,14 @@ public class GameView extends View implements Choreographer.FrameCallback {
 
         if (ball.x + ballR < -w * 0.02f) {
             scoreRight++;
-            sounds.point();
+            sounds.miss();
             log("PONG_POINT lost=left balls=" + ballCount + " pace=" + Math.round(rallySpeed)
                     + " turbo=" + (ball.turbo ? 1 : 0));
             afterPoint(-1);
             return true;
         } else if (ball.x - ballR > w + w * 0.02f) {
             scoreLeft++;
-            sounds.point();
+            sounds.miss();
             log("PONG_POINT lost=right balls=" + ballCount + " pace=" + Math.round(rallySpeed)
                     + " turbo=" + (ball.turbo ? 1 : 0));
             afterPoint(1);
@@ -775,22 +783,17 @@ public class GameView extends View implements Choreographer.FrameCallback {
                 leftSide ? "left" : "right", ball.speed, offset));
     }
 
-    /**
-     * The computer aims at where the ball will cross its face, not where it is now,
-     * but it moves at a fraction of the ball's speed. That ceiling is what makes it
-     * beatable: it follows a slow rally perfectly and a fast one only from close by.
-     */
-    /**
-     * Drops one item somewhere in the middle of the court, clear of the walls and of the
-     * centre line, where every rally starts. Random type, random place: a fixed spawn
-     * would make the same shot good every time.
-     */
     /** Nothing on the court for a while after an item leaves: an item is an event. */
     private long quietPeriod() {
         return ITEM_QUIET_MIN_MS
                 + (long) (rng.nextFloat() * (ITEM_QUIET_MAX_MS - ITEM_QUIET_MIN_MS));
     }
 
+    /**
+     * Drops one item somewhere in the middle of the court, clear of the walls and of the
+     * centre line, where every rally starts. Random type, random place: a fixed spawn
+     * would make the same shot good every time.
+     */
     private void spawnItem() {
         itemType = rng.nextInt(4);
         itemR = h * ITEM_RADIUS;
@@ -1483,6 +1486,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
         // A spectator needs one instruction: how to leave. It fades after the opening
         // seconds, because a permanent caption would sit on the paddles it describes.
         if (mode == MODE_DEMO && state != OVER
+                && state != SERVE                       // the countdown is the message now
                 && System.currentTimeMillis() < demoHintUntil) {
             float hw = menuW * 0.34f;
             float hh = typeU * 0.075f;
@@ -1580,9 +1584,30 @@ public class GameView extends View implements Choreographer.FrameCallback {
     private void drawPaddles(Canvas canvas) {
         drawPaddle(canvas, leftPaddleX, leftY, AMBER);
         drawPaddle(canvas, rightPaddleX, rightY, MINT);
-        // A frozen paddle wears the ice, so the reason it will not keep up is on screen.
+        // The paddle wears the item that hit it: ice for frozen, a violet that flickers
+        // for poison. Frozen showed and poison did not, which made the two effects look
+        // like one effect and an invisible one.
         if (effectActive(frozenUntil, 0)) drawFrost(canvas, leftPaddleX, leftY);
         if (effectActive(frozenUntil, 1)) drawFrost(canvas, rightPaddleX, rightY);
+        long now = System.currentTimeMillis();
+        if (effectActive(poisonedUntil, 0)) drawPoisoned(canvas, leftPaddleX, leftY, now);
+        if (effectActive(poisonedUntil, 1)) drawPoisoned(canvas, rightPaddleX, rightY, now);
+    }
+
+    /** Purple, and restless: the aim is unsteady, so the mark on the paddle is too. */
+    private void drawPoisoned(Canvas canvas, float x, float y, long now) {
+        float wobble = 0.5f + 0.5f * (float) Math.sin(now / 70.0);
+        // Strong enough to beat the paddle's own colour: a half-transparent violet over
+        // mint reads as pale blue, which is exactly the frozen colour it must not be
+        // mistaken for.
+        paint.setColor(((int) (0xB4 + 0x2C * wobble)) << 24 | 0x009B4DFF);
+        rect.set(x, y - paddleH / 2f, x + paddleW, y + paddleH / 2f);
+        canvas.drawRoundRect(rect, paddleW / 2f, paddleW / 2f, paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(2f * density);
+        paint.setColor(0xFFB98CFF);
+        canvas.drawRoundRect(rect, paddleW / 2f, paddleW / 2f, paint);
+        paint.setStyle(Paint.Style.FILL);
     }
 
     private void drawFrost(Canvas canvas, float x, float y) {
@@ -1699,6 +1724,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
         }
 
         if (state == SERVE) {
+            drawCountdown(canvas);
             float pulse = 0.5f + 0.5f * (float) Math.sin(serveTimer * 14f);
             paint.setColor(0x33FFFFFF);
             paint.setStyle(Paint.Style.STROKE);
@@ -1706,6 +1732,25 @@ public class GameView extends View implements Choreographer.FrameCallback {
             canvas.drawCircle(ball.x, ball.y, ballR + 8 * density + 6 * density * pulse, paint);
             paint.setStyle(Paint.Style.FILL);
         }
+    }
+
+    /**
+     * Three, two, one over the serving ball. Large enough to be read at a glance from a
+     * phone held at arm's length, and it dims through its own beat so the tick and the
+     * change are the same event.
+     */
+    private void drawCountdown(Canvas canvas) {
+        int beat = (int) Math.ceil(serveTimer);
+        if (beat < 1 || beat > 3) return;
+        float within = serveTimer - (beat - 1);           // 1 at the tick, 0 as the beat ends
+        text.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        text.setTextAlign(Paint.Align.CENTER);
+        text.setColor((((int) (0xDD + 0x22 * within)) << 24) | 0xF2F8FF);
+        fittedText(canvas, String.valueOf(beat), w / 2f,
+                h * 0.5f - ballR - h * 0.045f, h * 0.24f, w * 0.4f);
+        text.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+        text.setColor(PAPER);
+        text.setTextAlign(Paint.Align.LEFT);
     }
 
     /**

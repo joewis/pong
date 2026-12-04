@@ -10,7 +10,7 @@ of the screen each, sitting at opposite ends.
 ![An item on the field](docs/items.png)
 ![Two balls after a split](docs/split.png)
 
-**Install:** download `Pong-3.4.apk` from [Releases](../../releases) and open it on the
+**Install:** download `Pong-3.5.apk` from [Releases](../../releases) and open it on the
 phone (allow "install unknown apps" for your browser or file manager when asked).
 MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
 
@@ -84,11 +84,16 @@ MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
   empty for nine seconds after each one, five or six items a minute. An item that is
   always there is scenery; one that shows up every so often is worth crossing the court
   for.
-  - **Frozen** — the hand that touches the ball moves at 30% of its speed for 1.5
+  - **Frozen** — the paddle wears ice for as long as it lasts: a blue overlay, so the
+    reason it cannot keep up is on screen rather than in the player's head.
+    The hand that touches the ball moves at 30% of its speed for 1.5
     seconds. It keeps its plans and loses its legs. Deliberately short and shallow: the
     effect can land on top of a split or a turbo, and a long helpless window on a
     two-ball rally is a lost point rather than a handicap.
-  - **Poison** — the hand that touches the ball aims badly for three seconds: the
+  - **Poison** — the paddle wears a violet that flickers, the same idea one colour along,
+    and the tint has to be strong: a half-transparent violet over mint reads as pale blue,
+    which is the frozen colour it must not be mistaken for. The hand aims badly for three
+    seconds: the
     computer's misjudgement grows several times over, and a human's paddle shakes, which
     is what reduced accuracy means when the aim is a finger rather than a number.
   - **Turbo** — the ball runs 35% faster at once, and the ceiling rises with it. Without
@@ -111,9 +116,13 @@ MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
   down, swipe up and it bends up. Spin shows as two pips orbiting inside the ball, and
   it survives wall bounces, decaying slowly. The computer predicts curved paths with the
   same physics the ball uses, so it does not become a free win. The choice is remembered.
-- **Sound** — three short synthesised tones: a bright *pock* when the ball meets a
-  paddle (pitch and level rise with ball speed), a duller *tok* off the wall, and a low
-  thud when a point is lost.
+- **Sound** — five short synthesised tones: a bright *pock* when the ball meets a
+  paddle (pitch and level rise with ball speed), a duller *tok* off the wall, a falling
+  tone when a ball gets past a paddle (a fixed thud says something happened; a descending
+  one says it got away), and a tick on each beat of the countdown.
+- **Three beats before every exchange.** The ball waits at the centre and counts 3 · 2 ·
+  1 in the largest type on the court, one tick per beat. It gives a scrolling viewer a
+  moment to look up and reads the serve as an event rather than a ball that appears.
 - **Lives, not a scoreboard.** Each player has seven pips down the 1 cm strip at their
   edge, in their paddle colour. Every point the opponent wins turns one grey — the count
   is a shape you see at arm's length, never a number you have to read, and it sits in the

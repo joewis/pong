@@ -11,8 +11,8 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
 /**
- * Three short synthesised sounds: a bright "pock" for a paddle, a duller "tok" for a
- * wall, and a low thud for a point.
+ * Five short synthesised sounds: a bright "pock" for a paddle, a duller "tok" for a wall,
+ * a falling tone for a ball that got past a paddle, and a tick for the countdown.
  *
  * They are generated as PCM at startup rather than shipped as assets: a Pong hit is
  * a decaying sine, and generating it costs a few thousand multiply-adds while giving
@@ -29,14 +29,16 @@ final class SoundBank {
     private final SoundPool pool;
     private final int paddleId;
     private final int wallId;
-    private final int pointId;
+    private final int missId;
+    private final int tickId;
     private boolean released;
 
     SoundBank(Context context) {
         SoundPool built;
         int paddle = 0;
         int wall = 0;
-        int point = 0;
+        int miss = 0;
+        int tick = 0;
         try {
             built = new SoundPool.Builder()
                     .setMaxStreams(4)
@@ -49,11 +51,13 @@ final class SoundBank {
             File dir = context.getCacheDir();
             float[] paddlePcm = hit(620f, 0.075f, 46f, 0.85f, 0.35f);
             float[] wallPcm = hit(285f, 0.060f, 62f, 0.55f, 0.10f);
-            float[] pointPcm = hit(150f, 0.220f, 16f, 0.75f, 0.05f);
+            float[] missPcm = slide(300f, 110f, 0.26f, 0.9f);
+            float[] tickPcm = hit(900f, 0.055f, 110f, 0.5f, 0.02f);
 
             paddle = built.load(write(dir, "paddle.wav", paddlePcm), 1);
             wall = built.load(write(dir, "wall.wav", wallPcm), 1);
-            point = built.load(write(dir, "point.wav", pointPcm), 1);
+            miss = built.load(write(dir, "miss.wav", missPcm), 1);
+            tick = built.load(write(dir, "tick.wav", tickPcm), 1);
 
             if (BuildConfig.DEBUG) {
                 // Debug builds keep a copy where adb can pull it, so the tones can be
@@ -63,7 +67,8 @@ final class SoundBank {
                     if (!out.exists() && !out.mkdirs()) throw new IOException("no sfx dir");
                     write(out, "paddle.wav", paddlePcm);
                     write(out, "wall.wav", wallPcm);
-                    write(out, "point.wav", pointPcm);
+                    write(out, "miss.wav", missPcm);
+                    write(out, "tick.wav", tickPcm);
                 }
             }
         } catch (RuntimeException | IOException e) {
@@ -72,7 +77,8 @@ final class SoundBank {
         pool = built;
         paddleId = paddle;
         wallId = wall;
-        pointId = point;
+        missId = miss;
+        tickId = tick;
     }
 
     /** Ball speed in px/s, used to make faster hits louder and a touch higher. */
@@ -85,8 +91,14 @@ final class SoundBank {
         play(wallId, 0.42f, 1f);
     }
 
-    void point() {
-        play(pointId, 0.75f, 1f);
+    /** A ball got past a paddle: a tone that falls, not a thud that sits still. */
+    void miss() {
+        play(missId, 0.85f, 1f);
+    }
+
+    /** One beat of the countdown before a serve. */
+    void tick() {
+        play(tickId, 0.55f, 1f);
     }
 
     private void play(int id, float volume, float rate) {
@@ -130,6 +142,26 @@ final class SoundBank {
                     + 0.25 * Math.sin(4 * Math.PI * hz * t);   // a little brightness
             double click = noise * (Math.random() * 2 - 1) * Math.exp(-t * 220.0);
             out[i] = (float) ((body * 0.72 + click) * env * amp);
+        }
+        return out;
+    }
+
+    /**
+     * A tone whose pitch falls over its length. A fixed thud says something happened; a
+     * descending one says something got away, which is what a missed ball is.
+     */
+    private static float[] slide(float startHz, float endHz, float seconds, float amp) {
+        int n = (int) (SAMPLE_RATE * seconds);
+        float[] out = new float[n];
+        double phase = 0;
+        for (int i = 0; i < n; i++) {
+            double t = (double) i / SAMPLE_RATE;
+            double k = t / seconds;
+            double hz = startHz + (endHz - startHz) * k;
+            phase += 2 * Math.PI * hz / SAMPLE_RATE;
+            double attack = Math.min(1.0, t / 0.004);
+            double env = Math.exp(-t * 8.5) * attack;
+            out[i] = (float) (Math.sin(phase) * env * amp);
         }
         return out;
     }
