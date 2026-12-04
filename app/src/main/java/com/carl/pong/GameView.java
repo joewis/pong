@@ -210,6 +210,10 @@ public class GameView extends View implements Choreographer.FrameCallback {
     /* Item type is drawn by weight: the split ends rallies by itself, so making it rarer
        is the cheapest way to get variety in how a point arrives. */
     private static int[] ITEM_WEIGHTS = {3, 3, 3, 2};   // frozen, poison, turbo, split
+    /* Debug builds only: play match after match without a finger, so the two hands can be
+       compared over hundreds of points. A release build never sets this. */
+    private static boolean AUTOPLAY = false;
+    private long restartAt;
     /* A rally that has gone on too long has to end. Items end some, but the paddle moves
        at a fixed fraction of the pace, so a fast ball alone can never beat it: the hands
        speed up with the ball. After this many seconds the ball starts to heat up on top
@@ -359,6 +363,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
                 case "turbo_decay": TURBO_DECAY_S = Float.parseFloat(value); break;
                 case "split_delay": SPLIT_DELAY_S = Float.parseFloat(value); break;
                 case "split_pace": SPLIT_TWIN_PACE = Float.parseFloat(value); break;
+                case "autoplay": AUTOPLAY = "1".equals(value); break;
                 case "heat_s": RALLY_HEAT_S = Float.parseFloat(value); break;
                 case "heat_rate": RALLY_HEAT_RATE = Float.parseFloat(value); break;
                 case "heat_max": RALLY_HEAT_MAX = Float.parseFloat(value); break;
@@ -608,6 +613,9 @@ public class GameView extends View implements Choreographer.FrameCallback {
         if (scoreLeft >= WIN_SCORE || scoreRight >= WIN_SCORE) {
             state = OVER;
             log("PONG_OVER left=" + scoreLeft + " right=" + scoreRight);
+            if (BuildConfig.DEBUG && AUTOPLAY && mode == MODE_DEMO) {
+                restartAt = System.currentTimeMillis() + 1500L;
+            }
             return;
         }
         serve(ballDirection);
@@ -647,6 +655,13 @@ public class GameView extends View implements Choreographer.FrameCallback {
     }
 
     private void update(float dt) {
+        if (state == OVER && restartAt > 0 && System.currentTimeMillis() > restartAt) {
+            restartAt = 0;
+            log("PONG_MATCH left=" + scoreLeft + " right=" + scoreRight);
+            scoreLeft = 0;
+            scoreRight = 0;
+            serve(rng.nextBoolean() ? 1 : -1);
+        }
         applyHumanControl(dt);
         if (state == PLAY && itemType >= 0 && System.currentTimeMillis() > itemExpiresAt) {
             itemType = -1;                  // nobody played it: it leaves and the court rests
