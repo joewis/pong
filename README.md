@@ -10,7 +10,7 @@ of the screen each, sitting at opposite ends.
 ![An item on the field](docs/items.png)
 ![Two balls after a split](docs/split.png)
 
-**Install:** download `Pong-3.8.apk` from [Releases](../../releases) and open it on the
+**Install:** download `Pong-3.9.apk` from [Releases](../../releases) and open it on the
 phone (allow "install unknown apps" for your browser or file manager when asked).
 MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
 
@@ -80,7 +80,8 @@ MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
   hold. A shot that would stall its own curve is planned as the straight ball it becomes,
   which is why the computer takes the ball near the middle when it wants a hook and near
   the edge when it wants an angle — the two cannot be had at once.
-- **Items** — one is on the field at a time, at a random place and of a random kind. The
+- **Items** — one is on the field at a time, at a random place and of a random kind, and
+  they come often: roughly one every two to four seconds of rally.
   ball picks the effect up by passing over it, and the effect lands on the hand that
   touches the ball next — which is the other player, so an item is a weapon rather than a
   gift, and both paddles are trying to route the ball through it.
@@ -92,13 +93,13 @@ MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
   for.
   - **Frozen** — the paddle wears ice for as long as it lasts: a blue overlay, so the
     reason it cannot keep up is on screen rather than in the player's head.
-    The hand that touches the ball moves at 30% of its speed for 1.8
+    The hand that touches the ball moves at 22% of its speed for 2.2
     seconds. It keeps its plans and loses its legs. Deliberately short and shallow: the
     effect can land on top of a split or a turbo, and a long helpless window on a
     two-ball rally is a lost point rather than a handicap.
   - **Poison** — the paddle wears a violet that flickers, the same idea one colour along,
     and the tint has to be strong: a half-transparent violet over mint reads as pale blue,
-    which is the frozen colour it must not be mistaken for. The hand aims badly for three
+    which is the frozen colour it must not be mistaken for. The hand aims badly for four
     seconds — longer than freeze on purpose: freeze bites on the very next return, while
     a worse aim is a rate of error and needs the time to cost anything: the
     computer's misjudgement grows several times over, and a human's paddle shakes, which
@@ -106,8 +107,7 @@ MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
   - **Turbo** — a shove, not a new top speed. The ball jumps to 135% of the rally pace
     and bleeds back to it with a time constant of 1.6 seconds; measured, the hits after a
     pickup read 1.27, 1.13, 1.08, 1.03, 1.02, 1.00. The paddles never speed up with it.
-    A second turbo picked up while the first is still fading multiplies: 1.35, then 1.80,
-    then the 2.2 ceiling. That is what makes chasing two items in a row worth doing.
+    A second turbo picked up while the first is still fading multiplies, to a 2.2 ceiling. That is what makes chasing two items in a row worth doing.
   - **Split** — the ball becomes two for the rest of the rally, thrown twelve degrees
     apart. Each is a ball in its own right: its own speed, spin, trail and carried
     effects. The point goes to whoever first lets *either* ball past them, so a split is
@@ -154,15 +154,18 @@ MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
 - **Frame-rate independent physics.** `dt` comes from Choreographer and is capped at
   50 ms so a stall cannot teleport the ball; speeds are in pixels per second.
 - **The computer predicts, it does not cheat.** It aims at where the ball will cross its
-  face, but it moves at a fraction of the rally's pace: 45% at EASY and NORMAL, 60% at
-  HARD, 101% at IMPOSSIBLE. It follows a slow rally perfectly and can only catch a fast
-  one from close by — which is what makes it beatable at the levels you can beat, and
-  what makes it a wall at the one you cannot.
-- **Paddle speed is tied to the rally, not to the ball.** The pace a rally has reached
-  (base speed, plus 5.5% per return, capped) is tracked separately from the ball's actual
-  speed, and the paddles move as a fraction of *that*. Tying them to the ball's live speed
-  looks equivalent and is not: a turbo ball made the paddle 35% faster in the same instant,
-  so the ratio never changed and the item did nothing at all.
+  face, but its hand has a fixed top speed that does not rise with the rally: 21% of the
+  top ball speed at EASY and NORMAL, 28% at HARD, 72% at IMPOSSIBLE. It follows a slow
+  rally perfectly and can only catch a fast one from close by — which is what makes it
+  beatable at the levels you can beat, and what makes it a wall at the one you cannot.
+- **Paddle speed is a constant per level, not a fraction of the ball.** It used to be a
+  multiple of whatever the ball was doing, which looks fair and is not: the paddle rose
+  with every turbo, so the gap between hand and ball could never open and the turbo did
+  nothing at all. Fixed, the ball's acceleration is the thing that finally beats the hand.
+- **A rally heats up.** Past twelve seconds the ball starts gaining speed on top of the
+  rally pace — 8% per second, up to double. Without it a rally between two equal paddles
+  can run for three minutes: the ball is at its cap, the hand is fixed, and only an item
+  can end it. The heat is the clock that every rally eventually runs out of.
 - **Safe areas are respected.** Paddles sit inside the display cutout insets, so a
   notched phone does not clip them.
 - **Portrait and immersive** by manifest and by request, screen kept awake, system bars

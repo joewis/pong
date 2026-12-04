@@ -16,8 +16,10 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.FileReader;
 import java.io.IOException;
 import java.util.Locale;
 
@@ -71,7 +73,14 @@ public class GameView extends View implements Choreographer.FrameCallback {
     // NORMAL aims more precisely than EASY while keeping EASY's reaction time and speed;
     // its only other edge is reading spin once the ball is past the net.
     private static final float[] AIM_SIGMA = {0.100f, 0.050f, 0.050f, 0f};    // x view height
-    private static final float[] SPEED_FACTOR = {0.45f, 0.45f, 0.60f, 1.01f}; // x ball speed
+    /* Paddle speed is a fixed number per level, not a fraction of whatever the ball is
+       doing. A paddle that speeds up with the rally is a paddle that can never be beaten
+       by a fast ball: the two rise together and the gap between them never opens. Fixed,
+       the ball's acceleration is the thing that finally beats the hand. */
+    /* Fixed per level, in multiples of the top ball speed: 0.21 keeps EASY and NORMAL at
+       the speed they used to have at the start of a rally and never lets them gain any;
+       IMPOSSIBLE is the measured value that puts a rally between 15 and 20 seconds. */
+    private static float[] SPEED_FACTOR = {0.21f, 0.21f, 0.28f, 0.72f}; // x top ball speed
     /* The two things a paddle actually controls at contact: how far off centre it takes
        the ball, and which way it is swinging (the only input to the spin). Every
        combination is a candidate shot, flown forward with the ball's own physics and
@@ -124,6 +133,9 @@ public class GameView extends View implements Choreographer.FrameCallback {
     private float baseSpeed, maxSpeed;
     private float serveTimer;
     private int countdownShown;          // the beat already sounded
+    private long rallyStartMs;
+    private int rallyHits;
+    private boolean splitThisRally;
     private int serveDir = 1;
 
     private boolean curveEnabled;
@@ -160,21 +172,24 @@ public class GameView extends View implements Choreographer.FrameCallback {
     private static final int ITEM_FROZEN = 0, ITEM_POISON = 1, ITEM_TURBO = 2, ITEM_SPLIT = 3;
     private static final String[] ITEM_NAMES = {"frozen", "poison", "turbo", "split"};
     private static final int[] ITEM_COLOURS = {0xFF7FD4FF, 0xFFC08CFF, 0xFFFF9A5E, 0xFF8FE3FF};
-    private static final long FROZEN_MS = 1800L;
-    private static final long POISON_MS = 3000L;
+    private static long FROZEN_MS = 2200L;
+    private static long POISON_MS = 4000L;
     /* Freeze is deliberately short and not too deep: it can land on top of a split or a
        turbo, and a long helpless window on a two-ball rally is a lost point, not a
        handicap. 1.5 s at 30% still costs the wide shot and still reads on screen. */
-    private static final float FROZEN_PACE = 0.30f;      // x paddle speed while frozen
-    private static final float POISON_WOBBLE = 0.050f;   // x court height, human hands
-    private static final float POISON_SIGMA = 3.5f;      // x aim error, computer hands
+    private static float FROZEN_PACE = 0.22f;      // x paddle speed while frozen
+    private static float POISON_WOBBLE = 0.050f;   // x court height, human hands
+    private static float POISON_SIGMA = 3.5f;      // x the level's own aim error
+    /* Poison has to add an error of its own: at IMPOSSIBLE the level's aim error is zero,
+       so a multiplier of it is a multiplier of nothing and the item did nothing at all. */
+    private static float POISON_ERROR = 0.22f;    // x court height, flat
     private static final float COUNTDOWN_S = 3f;         // beats before a serve
     private static final float ITEM_RADIUS = 0.055f;     // x court height
     /* Items are events, not furniture. When one leaves the court the court stays empty
        for a while, so an item is worth crossing for when it appears. */
-    private static final long ITEM_QUIET_MIN_MS = 4000L;
-    private static final long ITEM_QUIET_MAX_MS = 12000L;
-    private static final long ITEM_LIFETIME_MS = 6000L;
+    private static long ITEM_QUIET_MIN_MS = 1500L;
+    private static long ITEM_QUIET_MAX_MS = 4000L;
+    private static long ITEM_LIFETIME_MS = 6000L;
 
     private int itemType = -1;
     private float itemX, itemY, itemR;
@@ -182,10 +197,26 @@ public class GameView extends View implements Choreographer.FrameCallback {
     private long itemExpiresAt;
     /* Turbo is a multiplier on the rally pace that fades, and it stacks: three items in a
        row put the ball at 1.35^3 of the pace, but each fades over a couple of seconds. */
-    private static final float TURBO_FACTOR = 1.35f;      // one item
-    private static final float TURBO_MAX = 2.2f;         // a ceiling nobody reaches by accident
-    private static final float TURBO_DECAY_S = 1.6f;      // time constant of the fade
+    private static float TURBO_FACTOR = 1.50f;      // one item
+    private static float TURBO_MAX = 2.2f;         // a ceiling nobody reaches by accident
+    private static float TURBO_DECAY_S = 2.5f;      // time constant of the fade
     private static final float CONTACT_JITTER = (float) Math.toRadians(1.2);
+
+    /* How fast a rally gets quicker, and how far past the nominal maximum it may run. The
+       cap is the reason a rally can outlive the player's patience: the ball stops
+       accelerating while the paddle does not. */
+    private static float PACE_CLIMB = 1.090f;
+    private static float PACE_CAP = 1.05f;          // x maxSpeed
+    /* Item type is drawn by weight: the split ends rallies by itself, so making it rarer
+       is the cheapest way to get variety in how a point arrives. */
+    private static int[] ITEM_WEIGHTS = {3, 3, 3, 2};   // frozen, poison, turbo, split
+    /* A rally that has gone on too long has to end. Items end some, but the paddle moves
+       at a fixed fraction of the pace, so a fast ball alone can never beat it: the hands
+       speed up with the ball. After this many seconds the ball starts to heat up on top
+       of the pace, which does shrink the ground the hand can cover. */
+    private static float RALLY_HEAT_S = 12f;       // 0 = off
+    private static float RALLY_HEAT_RATE = 0.08f;  // x pace, added per second past the clock
+    private static float RALLY_HEAT_MAX = 2.0f;
     /* The pace the rally has reached, without items. Paddle speed is a fraction of THIS,
        never of the ball's actual speed: a paddle that scales with the ball keeps its
        ratio through a turbo, which is exactly what made turbo do nothing. */
@@ -216,6 +247,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
         float spin;                  // rad/s, applied to the ball's direction
         float spinPhase;             // for the little rotation marker
         float speed;
+        float heat = 1f;             // the ball warms up as a rally runs long
         float delay;                 // seconds before this ball starts moving
         float turbo = 1f;
         boolean carriesFreeze, carriesPoison;
@@ -234,6 +266,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
             spinPhase = other.spinPhase;
             speed = other.speed;
             turbo = other.turbo;
+            heat = other.heat;
             delay = 0f;
             carriesFreeze = other.carriesFreeze;
             carriesPoison = other.carriesPoison;
@@ -245,11 +278,11 @@ public class GameView extends View implements Choreographer.FrameCallback {
     private static final int MAX_BALLS = 2;
     /* The two balls must not arrive together: a simultaneous double arrival is a coin
        toss, not a test of hands. The twin peels off this much later. */
-    private static final float SPLIT_DELAY_S = 0.30f;
+    private static float SPLIT_DELAY_S = 0.30f;
     /* And it travels slower than the ball it came off, so the gap between the two
        arrivals grows instead of staying fixed: the further the rally has to travel, the
        more time the second hand gets to come back across the court. */
-    private static final float SPLIT_TWIN_PACE = 0.90f;
+    private static float SPLIT_TWIN_PACE = 0.85f;
     private final Ball[] balls = {new Ball(), new Ball()};
     private int ballCount = 1;
 
@@ -271,6 +304,78 @@ public class GameView extends View implements Choreographer.FrameCallback {
         prefs = context.getSharedPreferences("pong", Context.MODE_PRIVATE);
         curveEnabled = prefs.getBoolean("curve", false);
         difficulty = Math.max(EASY, Math.min(IMPOSSIBLE, prefs.getInt("difficulty", NORMAL)));
+        loadTuning(context);
+    }
+
+    /* --------------------------------------------------------- experiment rig */
+
+    /**
+     * Debug builds read tune.properties from the app's external files directory and apply
+     * it over the compiled defaults, so two configurations can be compared by writing a
+     * file and restarting instead of rebuilding. A release build never looks for it: the
+     * numbers that ship are the numbers in the source.
+     */
+    private void loadTuning(Context context) {
+        if (!BuildConfig.DEBUG) return;
+        File file = new File(context.getExternalFilesDir(null), "tune.properties");
+        if (!file.exists()) return;
+        StringBuilder applied = new StringBuilder();
+        try (BufferedReader reader = new BufferedReader(new FileReader(file))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                line = line.trim();
+                if (line.isEmpty() || line.startsWith("#")) continue;
+                int eq = line.indexOf('=');
+                if (eq <= 0) continue;
+                String key = line.substring(0, eq).trim();
+                String value = line.substring(eq + 1).trim();
+                if (applyTuning(key, value)) applied.append(key).append(' ').append(value).append("; ");
+            }
+        } catch (IOException e) {
+            log("PONG_TUNE error=" + e.getClass().getSimpleName());
+            return;
+        }
+        log("PONG_TUNE " + applied);
+    }
+
+    private boolean applyTuning(String key, String value) {
+        try {
+            switch (key) {
+                case "pace_climb": PACE_CLIMB = Float.parseFloat(value); break;
+                case "pace_cap": PACE_CAP = Float.parseFloat(value); break;
+                case "speed_imp": SPEED_FACTOR[IMPOSSIBLE] = Float.parseFloat(value); break;
+                case "speed_hard": SPEED_FACTOR[HARD] = Float.parseFloat(value); break;
+                case "speed_norm": SPEED_FACTOR[NORMAL] = Float.parseFloat(value); break;
+                case "frozen_ms": FROZEN_MS = Long.parseLong(value); break;
+                case "frozen_pace": FROZEN_PACE = Float.parseFloat(value); break;
+                case "poison_ms": POISON_MS = Long.parseLong(value); break;
+                case "poison_sigma": POISON_SIGMA = Float.parseFloat(value); break;
+                case "poison_error": POISON_ERROR = Float.parseFloat(value); break;
+                case "quiet_min": ITEM_QUIET_MIN_MS = Long.parseLong(value); break;
+                case "quiet_max": ITEM_QUIET_MAX_MS = Long.parseLong(value); break;
+                case "item_life": ITEM_LIFETIME_MS = Long.parseLong(value); break;
+                case "turbo_factor": TURBO_FACTOR = Float.parseFloat(value); break;
+                case "turbo_max": TURBO_MAX = Float.parseFloat(value); break;
+                case "turbo_decay": TURBO_DECAY_S = Float.parseFloat(value); break;
+                case "split_delay": SPLIT_DELAY_S = Float.parseFloat(value); break;
+                case "split_pace": SPLIT_TWIN_PACE = Float.parseFloat(value); break;
+                case "heat_s": RALLY_HEAT_S = Float.parseFloat(value); break;
+                case "heat_rate": RALLY_HEAT_RATE = Float.parseFloat(value); break;
+                case "heat_max": RALLY_HEAT_MAX = Float.parseFloat(value); break;
+                case "weights": {
+                    String[] parts = value.split("[, ]+");
+                    if (parts.length != 4) return false;
+                    int[] w = new int[4];
+                    for (int i = 0; i < 4; i++) w[i] = Integer.parseInt(parts[i]);
+                    ITEM_WEIGHTS = w;
+                    break;
+                }
+                default: return false;
+            }
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     /* ------------------------------------------------------------------ layout */
@@ -490,6 +595,9 @@ public class GameView extends View implements Choreographer.FrameCallback {
     private void launchBall() {
         double spread = (Math.random() - 0.5) * 0.62;      // ±18° opening serve
         Ball ball = balls[0];
+        rallyStartMs = System.currentTimeMillis();
+        rallyHits = 0;
+        splitThisRally = false;
         ball.vx = (float) (Math.cos(spread) * ball.speed * serveDir);
         ball.vy = (float) (Math.sin(spread) * ball.speed);
         state = PLAY;
@@ -628,7 +736,15 @@ public class GameView extends View implements Choreographer.FrameCallback {
             // about a second and a half, and the ball's actual velocity follows it.
             ball.turbo = 1f + (ball.turbo - 1f) * (float) Math.exp(-dt / TURBO_DECAY_S);
             if (ball.turbo < 1.01f) ball.turbo = 1f;
-            ball.speed = Math.min(maxSpeed * TURBO_MAX, rallySpeed * ball.turbo);
+        }
+        if (RALLY_HEAT_S > 0f) {
+            float seconds = (System.currentTimeMillis() - rallyStartMs) / 1000f;
+            ball.heat = seconds <= RALLY_HEAT_S ? 1f
+                    : Math.min(RALLY_HEAT_MAX, 1f + (seconds - RALLY_HEAT_S) * RALLY_HEAT_RATE);
+        }
+        if (ball.turbo > 1f || ball.heat > 1f) {
+            ball.speed = Math.min(maxSpeed * TURBO_MAX * RALLY_HEAT_MAX,
+                    rallySpeed * ball.turbo * ball.heat);
             float v = (float) Math.hypot(ball.vx, ball.vy);
             if (v > 1f) {
                 ball.vx *= ball.speed / v;
@@ -726,19 +842,31 @@ public class GameView extends View implements Choreographer.FrameCallback {
         if (ball.x + ballR < -w * 0.02f) {
             scoreRight++;
             sounds.miss();
-            log("PONG_POINT lost=left balls=" + ballCount + " pace=" + Math.round(rallySpeed)
-                    + " turbo=" + String.format(Locale.US, "%.2f", ball.turbo));
+            logEnd("left", ball);
             afterPoint(-1);
             return true;
         } else if (ball.x - ballR > w + w * 0.02f) {
             scoreLeft++;
             sounds.miss();
-            log("PONG_POINT lost=right balls=" + ballCount + " pace=" + Math.round(rallySpeed)
-                    + " turbo=" + String.format(Locale.US, "%.2f", ball.turbo));
+            logEnd("right", ball);
             afterPoint(1);
             return true;
         }
         return false;
+    }
+
+    /** What ended the rally, and how long it lasted: the two numbers this tuning is for. */
+    private void logEnd(String loser, Ball ball) {
+        int side = loser.equals("left") ? 0 : 1;
+        log(String.format(Locale.US,
+                "PONG_END lost=%s balls=%d hit=%d sec=%.1f pace=%d frozen=%d poisoned=%d"
+                        + " turbo=%.2f split=%d",
+                loser, ballCount, rallyHits, (System.currentTimeMillis() - rallyStartMs) / 1000f,
+                Math.round(rallySpeed),
+                effectActive(frozenUntil, side) ? 1 : 0,
+                effectActive(poisonedUntil, side) ? 1 : 0,
+                ball.turbo, splitThisRally ? 1 : 0));
+        log(String.format(Locale.US, "PONG_POINT lost=%s balls=%d", loser, ballCount));
     }
 
     /** Every ball in the rally. The first one to end the point stops the frame. */
@@ -758,8 +886,10 @@ public class GameView extends View implements Choreographer.FrameCallback {
         float offset = (yAt - centre) / (paddleH / 2f);
         offset = Math.max(-1f, Math.min(1f, offset));
 
-        rallySpeed = Math.min(maxSpeed, rallySpeed * 1.055f);
-        ball.speed = Math.min(maxSpeed * TURBO_MAX, rallySpeed * ball.turbo);
+        rallyHits++;
+        rallySpeed = Math.min(maxSpeed * PACE_CAP, rallySpeed * PACE_CLIMB);
+        ball.speed = Math.min(maxSpeed * TURBO_MAX * RALLY_HEAT_MAX,
+                rallySpeed * ball.turbo * ball.heat);
         /* A rally between two equal paddles is deterministic, and a deterministic system
            carrying two balls can settle into a cycle that repeats forever - the same two
            shots, the same two returns, no point. A degree of noise on every contact is
@@ -820,7 +950,14 @@ public class GameView extends View implements Choreographer.FrameCallback {
      * would make the same shot good every time.
      */
     private void spawnItem() {
-        itemType = rng.nextInt(4);
+        int total = 0;
+        for (int w : ITEM_WEIGHTS) total += w;
+        int roll = rng.nextInt(Math.max(1, total));
+        itemType = 0;
+        for (int i = 0; i < ITEM_WEIGHTS.length; i++) {
+            roll -= ITEM_WEIGHTS[i];
+            if (roll < 0) { itemType = i; break; }
+        }
         itemR = h * ITEM_RADIUS;
         float xMin = w * 0.16f;
         float xMax = w * 0.84f;
@@ -876,7 +1013,8 @@ public class GameView extends View implements Choreographer.FrameCallback {
                 // The paddle does not get faster with it: the ball is the thing that
                 // moved, and the hand opposite has to deal with the difference.
                 ball.turbo = Math.min(TURBO_MAX, ball.turbo * TURBO_FACTOR);
-                ball.speed = Math.min(maxSpeed * TURBO_MAX, rallySpeed * ball.turbo);
+                ball.speed = Math.min(maxSpeed * TURBO_MAX * RALLY_HEAT_MAX,
+                rallySpeed * ball.turbo * ball.heat);
                 break;
             default:
                 break;
@@ -912,6 +1050,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
         twin.vy = (float) (Math.sin(heading + spread) * speed * SPLIT_TWIN_PACE);
         twin.x = source.x;
         twin.y = Math.max(wallTop + ballR, Math.min(wallBottom - ballR, source.y));
+        splitThisRally = true;
         log("PONG_SPLIT balls=" + ballCount + " pace=" + Math.round(rallySpeed)
                 + " turbo=" + (wasTurbo ? 1 : 0)
                 + " score=" + scoreLeft + "-" + scoreRight);
@@ -927,7 +1066,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
     private float planShot(boolean right, float intercept, Ball ball) {
         int idx = right ? 1 : 0;
         float opponentY = right ? leftY : rightY;
-        float oppSpeed = rallySpeed * SPEED_FACTOR[difficulty];
+        float oppSpeed = maxSpeed * SPEED_FACTOR[difficulty];
         float maxBend = achievableBend();
         float bestScore = -Float.MAX_VALUE;
         float bestContact = Math.max(wallTop + paddleH / 2f,
@@ -996,7 +1135,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
 
     /** The strongest bend this paddle can put on the ball at the current speed. */
     private float achievableBend() {
-        float speed = rallySpeed * SPEED_FACTOR[difficulty];
+        float speed = maxSpeed * SPEED_FACTOR[difficulty];
         float reference = Math.max(1f, h * SPIN_REF);
         return SPIN_MAX * Math.min(1f, speed / reference);
     }
@@ -1009,8 +1148,8 @@ public class GameView extends View implements Choreographer.FrameCallback {
      */
     private float[] simulateShot(Ball ball, boolean leftSide, float contactY,
                                  float offset, float bend) {
-        float speed = Math.min(maxSpeed, rallySpeed * 1.055f);
-        speed = Math.min(maxSpeed * TURBO_MAX, speed * ball.turbo);
+        float speed = Math.min(maxSpeed * PACE_CAP, rallySpeed * PACE_CLIMB);
+        speed = Math.min(maxSpeed * TURBO_MAX * RALLY_HEAT_MAX, speed * ball.turbo * ball.heat);
         float angle = offset * (float) (Math.PI * 0.34);
         float dir = leftSide ? 1f : -1f;
         float vx = dir * speed * (float) Math.cos(angle);
@@ -1101,7 +1240,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
         }
 
         float target = right ? aiTargetYRight : aiTargetY;
-        float speed = rallySpeed * SPEED_FACTOR[difficulty];
+        float speed = maxSpeed * SPEED_FACTOR[difficulty];
         // A frozen paddle keeps its plans and loses its legs.
         if (effectActive(frozenUntil, right ? 1 : 0)) speed *= FROZEN_PACE;
 
@@ -1175,7 +1314,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
                 * Math.min(2f, ball.speed / Math.max(1f, baseSpeed));
         // Poisoned hands: the same shot, aimed badly. EASY already misjudges; poison
         // multiplies whatever it has rather than replacing it.
-        if (effectActive(poisonedUntil, right ? 1 : 0)) sigma = sigma * POISON_SIGMA + h * 0.12f;
+        if (effectActive(poisonedUntil, right ? 1 : 0)) sigma = sigma * POISON_SIGMA + h * POISON_ERROR;
         if (sigma > 0f) {
             intercept += (float) rng.nextGaussian() * sigma;
         }
