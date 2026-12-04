@@ -1723,34 +1723,33 @@ public class GameView extends View implements Choreographer.FrameCallback {
             }
         }
 
-        if (state == SERVE) {
-            drawCountdown(canvas);
-            float pulse = 0.5f + 0.5f * (float) Math.sin(serveTimer * 14f);
-            paint.setColor(0x33FFFFFF);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(2 * density);
-            canvas.drawCircle(ball.x, ball.y, ballR + 8 * density + 6 * density * pulse, paint);
-            paint.setStyle(Paint.Style.FILL);
-        }
+        if (state == SERVE) drawServePulse(canvas);
     }
 
     /**
-     * Three, two, one over the serving ball. Large enough to be read at a glance from a
-     * phone held at arm's length, and it dims through its own beat so the tick and the
-     * change are the same event.
+     * The countdown is a ring leaving the ball, three times, one per beat. A circle
+     * around the ball needs no orientation: a numeral beside it has to be read, and in
+     * portrait the court is turned a quarter turn, so the same "3" sits sideways.
+     *
+     * The ring starts at its tightest on the beat and fades as it expands, so the tick
+     * and the new ring are the same event.
      */
-    private void drawCountdown(Canvas canvas) {
-        int beat = (int) Math.ceil(serveTimer);
-        if (beat < 1 || beat > 3) return;
-        float within = serveTimer - (beat - 1);           // 1 at the tick, 0 as the beat ends
-        text.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
-        text.setTextAlign(Paint.Align.CENTER);
-        text.setColor((((int) (0xDD + 0x22 * within)) << 24) | 0xF2F8FF);
-        fittedText(canvas, String.valueOf(beat), w / 2f,
-                h * 0.5f - ballR - h * 0.045f, h * 0.24f, w * 0.4f);
-        text.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
-        text.setColor(PAPER);
-        text.setTextAlign(Paint.Align.LEFT);
+    private void drawServePulse(Canvas canvas) {
+        if (serveTimer <= 0f) return;
+        float beat = (float) Math.ceil(serveTimer);       // 3, 2, 1
+        float within = serveTimer - (beat - 1f);          // 1 at the tick, 0 as the beat ends
+        float grow = 1f - Math.max(0f, Math.min(1f, within));
+
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(3.0f * density);
+        paint.setColor((((int) (0xD8 * (1f - grow))) << 24) | 0xE8F4FF);
+        canvas.drawCircle(balls[0].x, balls[0].y, ballR * (1.4f + 4.4f * grow), paint);
+
+        // A tight, steady glow marks the ball itself between pulses.
+        paint.setStrokeWidth(1.8f * density);
+        paint.setColor(0x66E8F4FF);
+        canvas.drawCircle(balls[0].x, balls[0].y, ballR * 1.28f, paint);
+        paint.setStyle(Paint.Style.FILL);
     }
 
     /**

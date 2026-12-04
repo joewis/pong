@@ -10,7 +10,7 @@ of the screen each, sitting at opposite ends.
 ![An item on the field](docs/items.png)
 ![Two balls after a split](docs/split.png)
 
-**Install:** download `Pong-3.5.apk` from [Releases](../../releases) and open it on the
+**Install:** download `Pong-3.6.apk` from [Releases](../../releases) and open it on the
 phone (allow "install unknown apps" for your browser or file manager when asked).
 MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
 
@@ -120,9 +120,13 @@ MinSdk 24 — Android 7.0 and later. No permissions, no network, no accounts.
   paddle (pitch and level rise with ball speed), a duller *tok* off the wall, a falling
   tone when a ball gets past a paddle (a fixed thud says something happened; a descending
   one says it got away), and a tick on each beat of the countdown.
-- **Three beats before every exchange.** The ball waits at the centre and counts 3 · 2 ·
-  1 in the largest type on the court, one tick per beat. It gives a scrolling viewer a
-  moment to look up and reads the serve as an event rather than a ball that appears.
+- **Three beats before every exchange.** The ball waits at the centre and throws a ring
+  off itself three times, once a second, with a tick on each beat — ring and tick are the
+  same event. It gives a scrolling viewer a moment to look up and reads the serve as an
+  event rather than a ball that appears.
+  A shape that leaves the ball is also orientation-neutral. The count started as a
+  numeral beside the ball, which had to be read: in portrait the court is turned a quarter
+  turn, and the honest reading of that "3" is a sideways "ω".
 - **Lives, not a scoreboard.** Each player has seven pips down the 1 cm strip at their
   edge, in their paddle colour. Every point the opponent wins turns one grey — the count
   is a shape you see at arm's length, never a number you have to read, and it sits in the
