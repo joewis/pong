@@ -160,7 +160,8 @@ public class GameView extends View implements Choreographer.FrameCallback {
     private static final int ITEM_FROZEN = 0, ITEM_POISON = 1, ITEM_TURBO = 2, ITEM_SPLIT = 3;
     private static final String[] ITEM_NAMES = {"frozen", "poison", "turbo", "split"};
     private static final int[] ITEM_COLOURS = {0xFF7FD4FF, 0xFFC08CFF, 0xFFFF9A5E, 0xFF8FE3FF};
-    private static final long EFFECT_MS = 1500L;
+    private static final long FROZEN_MS = 1800L;
+    private static final long POISON_MS = 3000L;
     /* Freeze is deliberately short and not too deep: it can land on top of a split or a
        turbo, and a long helpless window on a two-ball rally is a lost point, not a
        handicap. 1.5 s at 30% still costs the wide shot and still reads on screen. */
@@ -179,7 +180,11 @@ public class GameView extends View implements Choreographer.FrameCallback {
     private float itemX, itemY, itemR;
     private long itemRespawnAt;
     private long itemExpiresAt;
-    private float speedCap;              // raised by turbo for the rest of the rally
+    /* Turbo is a multiplier on the rally pace that fades, and it stacks: three items in a
+       row put the ball at 1.35^3 of the pace, but each fades over a couple of seconds. */
+    private static final float TURBO_FACTOR = 1.35f;      // one item
+    private static final float TURBO_MAX = 2.2f;         // a ceiling nobody reaches by accident
+    private static final float TURBO_DECAY_S = 1.6f;      // time constant of the fade
     /* The pace the rally has reached, without items. Paddle speed is a fraction of THIS,
        never of the ball's actual speed: a paddle that scales with the ball keeps its
        ratio through a turbo, which is exactly what made turbo do nothing. */
@@ -211,7 +216,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
         float spinPhase;             // for the little rotation marker
         float speed;
         float delay;                 // seconds before this ball starts moving
-        boolean turbo;
+        float turbo = 1f;
         boolean carriesFreeze, carriesPoison;
         final float[] trailX = new float[45];
         final float[] trailY = new float[45];
@@ -413,7 +418,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
         ball.trailCount = 0;
         ball.spin = 0f;
         ball.speed = baseSpeed;
-        ball.turbo = false;
+        ball.turbo = 1f;
         rallySpeed = baseSpeed;
         leftY = h / 2f;
         rightY = h / 2f;
@@ -465,13 +470,13 @@ public class GameView extends View implements Choreographer.FrameCallback {
             b.vx = 0f;
             b.vy = 0f;
             b.speed = baseSpeed;
-            b.turbo = false;
+            b.turbo = 1f;
             b.trailCount = 0;
             b.spin = 0f;
             b.spinPhase = 0f;
         }
         rallySpeed = baseSpeed;
-        speedCap = maxSpeed;
+        
         frozenUntil[0] = frozenUntil[1] = 0L;
         poisonedUntil[0] = poisonedUntil[1] = 0L;
         itemType = -1;
@@ -617,6 +622,18 @@ public class GameView extends View implements Choreographer.FrameCallback {
 
     /** One ball's frame. Returns true when it ended the point. */
     private boolean stepOneBall(Ball ball, float dt) {
+        if (ball.turbo > 1f) {
+            // A turbo is a shove, not a new top speed: it bleeds off with a time constant of
+            // about a second and a half, and the ball's actual velocity follows it.
+            ball.turbo = 1f + (ball.turbo - 1f) * (float) Math.exp(-dt / TURBO_DECAY_S);
+            if (ball.turbo < 1.01f) ball.turbo = 1f;
+            ball.speed = Math.min(maxSpeed * TURBO_MAX, rallySpeed * ball.turbo);
+            float v = (float) Math.hypot(ball.vx, ball.vy);
+            if (v > 1f) {
+                ball.vx *= ball.speed / v;
+                ball.vy *= ball.speed / v;
+            }
+        }
         if (ball.delay > 0f) {
             // A ball that has just been thrown off the other one waits its beat where it
             // was born. It is on the court and it is visible; it is simply not travelling.
@@ -709,14 +726,14 @@ public class GameView extends View implements Choreographer.FrameCallback {
             scoreRight++;
             sounds.miss();
             log("PONG_POINT lost=left balls=" + ballCount + " pace=" + Math.round(rallySpeed)
-                    + " turbo=" + (ball.turbo ? 1 : 0));
+                    + " turbo=" + String.format(Locale.US, "%.2f", ball.turbo));
             afterPoint(-1);
             return true;
         } else if (ball.x - ballR > w + w * 0.02f) {
             scoreLeft++;
             sounds.miss();
             log("PONG_POINT lost=right balls=" + ballCount + " pace=" + Math.round(rallySpeed)
-                    + " turbo=" + (ball.turbo ? 1 : 0));
+                    + " turbo=" + String.format(Locale.US, "%.2f", ball.turbo));
             afterPoint(1);
             return true;
         }
@@ -741,7 +758,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
         offset = Math.max(-1f, Math.min(1f, offset));
 
         rallySpeed = Math.min(maxSpeed, rallySpeed * 1.055f);
-        ball.speed = ball.turbo ? Math.min(speedCap, rallySpeed * 1.35f) : rallySpeed;
+        ball.speed = Math.min(maxSpeed * TURBO_MAX, rallySpeed * ball.turbo);
         float angle = offset * (float) (Math.PI * 0.34);   // up to ±61°
         float dir = leftSide ? 1f : -1f;
 
@@ -768,12 +785,12 @@ public class GameView extends View implements Choreographer.FrameCallback {
         // opponent of the player whose shot collected it.
         int side = leftSide ? 0 : 1;
         if (ball.carriesFreeze) {
-            frozenUntil[side] = System.currentTimeMillis() + EFFECT_MS;
+            frozenUntil[side] = System.currentTimeMillis() + FROZEN_MS;
             ball.carriesFreeze = false;
             log("PONG_FROZEN side=" + (leftSide ? "left" : "right"));
         }
         if (ball.carriesPoison) {
-            poisonedUntil[side] = System.currentTimeMillis() + EFFECT_MS;
+            poisonedUntil[side] = System.currentTimeMillis() + POISON_MS;
             ball.carriesPoison = false;
             log("PONG_POISON side=" + (leftSide ? "left" : "right"));
         }
@@ -850,15 +867,15 @@ public class GameView extends View implements Choreographer.FrameCallback {
                 // erased by the next return.
                 // The paddle does not get faster with it: the ball is the thing that
                 // moved, and the hand opposite has to deal with the difference.
-                speedCap = maxSpeed * 1.35f;
-                ball.turbo = true;
-                ball.speed = Math.min(speedCap, rallySpeed * 1.35f);
+                ball.turbo = Math.min(TURBO_MAX, ball.turbo * TURBO_FACTOR);
+                ball.speed = Math.min(maxSpeed * TURBO_MAX, rallySpeed * ball.turbo);
                 break;
             default:
                 break;
         }
         sounds.wall();
-        log("PONG_ITEM type=" + ITEM_NAMES[type] + " by=" + (ball.vx > 0 ? "left" : "right"));
+        log("PONG_ITEM type=" + ITEM_NAMES[type] + " by=" + (ball.vx > 0 ? "left" : "right")
+                + (type == ITEM_TURBO ? String.format(Locale.US, " mult=%.2f", ball.turbo) : ""));
     }
 
     /**
@@ -870,11 +887,11 @@ public class GameView extends View implements Choreographer.FrameCallback {
         if (ballCount >= MAX_BALLS) return;
         Ball twin = balls[ballCount++];
         twin.copyFrom(source);
-        boolean wasTurbo = source.turbo;
+        boolean wasTurbo = source.turbo > 1f;
         // The turbo item sped up ONE ball. Splitting it does not double the gift, and the
         // pair runs at the rally pace the hands are already playing at.
-        twin.turbo = false;
-        source.turbo = false;
+        twin.turbo = 1f;
+        source.turbo = 1f;
         twin.delay = SPLIT_DELAY_S;
         source.speed = rallySpeed;
         twin.speed = rallySpeed * SPLIT_TWIN_PACE;
@@ -985,7 +1002,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
     private float[] simulateShot(Ball ball, boolean leftSide, float contactY,
                                  float offset, float bend) {
         float speed = Math.min(maxSpeed, rallySpeed * 1.055f);
-        if (ball.turbo) speed = Math.min(speedCap, speed * 1.35f);
+        speed = Math.min(maxSpeed * TURBO_MAX, speed * ball.turbo);
         float angle = offset * (float) (Math.PI * 0.34);
         float dir = leftSide ? 1f : -1f;
         float vx = dir * speed * (float) Math.cos(angle);
@@ -1690,7 +1707,7 @@ public class GameView extends View implements Choreographer.FrameCallback {
         // The ball wears what it is carrying, so the effect is readable before it lands.
         int ballColour = ball.carriesFreeze ? 0xFFAFE4FF
                 : ball.carriesPoison ? 0xFFD8B4FF
-                : ball.turbo ? 0xFFFFB27A : PAPER;
+                : ball.turbo > 1f ? 0xFFFFB27A : PAPER;
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeCap(Paint.Cap.ROUND);
         for (int i = 1; i < shown; i++) {
